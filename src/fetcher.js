@@ -3,6 +3,8 @@
 const fs = require("fs");
 const path = require("path");
 
+const os = require("os");
+
 const logger = require("./logger");
 const state = require("./state");
 const downloader = require("./downloader");
@@ -13,13 +15,59 @@ const SOURCES = {
   github: githubSource,
 };
 
+// Project root is one level up from src/.
+const PROJECT_ROOT = path.join(__dirname, "..");
+
+/**
+ * Resolve a configured download directory into an absolute, portable path.
+ *
+ * Supported forms (so the tool works on any machine with no edits):
+ *   - unset / ""      -> <project root>/downloads
+ *   - "~" or "~/x"    -> user home directory (cross-platform)
+ *   - "${cwd}/x"      -> relative to the project root
+ *   - "downloads/x"   -> relative paths resolve against the project root
+ *   - "C:\\abs\\path" -> absolute paths are used as-is
+ *
+ * The DOWNLOAD_DIR environment variable, if set, overrides the config value.
+ */
+function resolveDownloadDir(configured) {
+  let value = process.env.DOWNLOAD_DIR || configured || "";
+  value = String(value).trim();
+
+  // Default: a downloads folder inside the project.
+  if (!value) {
+    return path.join(PROJECT_ROOT, "downloads");
+  }
+
+  // Home directory expansion.
+  if (value === "~") {
+    return os.homedir();
+  }
+  if (value.startsWith("~/") || value.startsWith("~\\")) {
+    return path.join(os.homedir(), value.slice(2));
+  }
+
+  // Explicit project-root placeholder.
+  value = value.replace(/\$\{cwd\}/g, PROJECT_ROOT);
+
+  // Absolute paths are used verbatim; relative paths resolve against the root.
+  if (path.isAbsolute(value)) {
+    return path.normalize(value);
+  }
+  return path.resolve(PROJECT_ROOT, value);
+}
+
 function loadConfig() {
   const configPath = path.join(__dirname, "..", "config", "software.json");
   if (!fs.existsSync(configPath)) {
     throw new Error(`Config not found at ${configPath}`);
   }
   const raw = fs.readFileSync(configPath, "utf8");
-  return JSON.parse(raw);
+  const config = JSON.parse(raw);
+
+  // Normalize the download directory to an absolute, portable path.
+  config.downloadDir = resolveDownloadDir(config.downloadDir);
+  return config;
 }
 
 /**

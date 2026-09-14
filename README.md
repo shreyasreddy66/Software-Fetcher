@@ -34,19 +34,21 @@ CRON/                         <- application code (this project)
   state/versions.json          <- tracked versions (created on first run)
 ```
 
-Downloaded installers are saved to the folder set in `config/software.json`
-(`downloadDir`). By default that is:
-
-```
-C:\Users\shr14893\OneDrive - Esri\Desktop\Kubernetes
-```
+Downloaded installers are saved to the folder set by `downloadDir` in
+`config/software.json`. **By default this is a `downloads/` folder inside the
+project**, so the tool works on any machine with no path edits. See
+[Choosing where downloads go](#choosing-where-downloads-go) to customize it.
 
 ## Install
 
+Clone/copy the project anywhere, then:
+
 ```powershell
-cd "C:\Users\shr14893\OneDrive - Esri\Desktop\CRON"
+cd path\to\CRON
 npm install
 ```
+
+No path configuration is required to get started.
 
 ## Usage
 
@@ -81,7 +83,7 @@ This fires daily even when no process is running. Registers a task that runs
 `node src/index.js --once`:
 
 ```powershell
-cd "C:\Users\shr14893\OneDrive - Esri\Desktop\CRON"
+cd path\to\CRON
 .\scripts\register-task.ps1               # default 9:00 AM daily
 .\scripts\register-task.ps1 -Time "07:30" # custom time
 ```
@@ -114,7 +116,7 @@ Edit `config/software.json`:
 
 ```json
 {
-  "downloadDir": "C:\\Users\\shr14893\\OneDrive - Esri\\Desktop\\Kubernetes",
+  "downloadDir": "",
   "schedule": "0 9 * * *",
   "software": [
     {
@@ -131,7 +133,7 @@ Edit `config/software.json`:
 
 | Field          | Meaning                                                             |
 | -------------- | ------------------------------------------------------------------- |
-| `downloadDir`  | Folder where installers are saved.                                  |
+| `downloadDir`  | Folder where installers are saved. Leave `""` for the portable default (see below). |
 | `schedule`     | Cron expression for daemon mode.                                    |
 | `id`           | Unique key used for version tracking.                               |
 | `name`         | Human-readable name (used in logs/alerts).                          |
@@ -139,6 +141,28 @@ Edit `config/software.json`:
 | `source`       | Release source strategy. Currently: `github`.                       |
 | `repo`         | For `github`: the `owner/name` repository.                          |
 | `assetPattern` | Regex matched against release asset filenames to pick the installer.|
+
+### Choosing where downloads go
+
+`downloadDir` is portable — it works on any machine without editing paths.
+The value is resolved as follows:
+
+| `downloadDir` value      | Resolves to                                          |
+| ------------------------ | ---------------------------------------------------- |
+| `""` (empty) or omitted  | `<project>/downloads` (the default)                  |
+| `"downloads/installers"` | relative to the project root                         |
+| `"${cwd}/installers"`    | `${cwd}` = the project root                          |
+| `"~"` or `"~/Downloads"` | the current user's home directory (any OS)           |
+| `"D:\\Installers"`       | an absolute path, used as-is                         |
+
+You can also override the directory at runtime without touching the config by
+setting the `DOWNLOAD_DIR` environment variable:
+
+```powershell
+$env:DOWNLOAD_DIR = "D:\Installers"; npm run check
+```
+
+The chosen folder is created automatically if it doesn't exist.
 
 ### Adding more software (GitHub-hosted)
 
