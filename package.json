@@ -1,0 +1,26 @@
+{
+  "name": "software-fetcher",
+  "version": "1.0.0",
+  "description": "Node.js backend that detects and fetches the latest stable releases of configurable software, tracks versions, and alerts on new downloads.",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "scripts": {
+    "start": "node src/index.js --daemon",
+    "check": "node src/index.js --once",
+    "daemon": "node src/index.js --daemon",
+    "status": "node src/index.js --status"
+  },
+  "keywords": [
+    "software",
+    "updater",
+    "fetcher",
+    "cron",
+    "notepad++"
+  ],
+  "author": "",
+  "license": "MIT",
+  "dependencies": {
+    "node-cron": "^3.0.3",
+    "node-notifier": "^10.0.1"
+  }
+}

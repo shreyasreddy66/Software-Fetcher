@@ -1,0 +1,14 @@
+{
+  "downloadDir": "C:\\Users\\shr14893\\OneDrive - Esri\\Desktop\\Kubernetes",
+  "schedule": "0 9 * * *",
+  "software": [
+    {
+      "id": "notepad++",
+      "name": "Notepad++",
+      "enabled": true,
+      "source": "github",
+      "repo": "notepad-plus-plus/notepad-plus-plus",
+      "assetPattern": "^npp\\..*Installer\\.x64\\.exe$"
+    }
+  ]
+}

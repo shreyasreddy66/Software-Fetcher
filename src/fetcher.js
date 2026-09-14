@@ -1,0 +1,151 @@
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+
+const logger = require("./logger");
+const state = require("./state");
+const downloader = require("./downloader");
+const alerter = require("./alerter");
+const githubSource = require("./sources/github");
+
+const SOURCES = {
+  github: githubSource,
+};
+
+function loadConfig() {
+  const configPath = path.join(__dirname, "..", "config", "software.json");
+  if (!fs.existsSync(configPath)) {
+    throw new Error(`Config not found at ${configPath}`);
+  }
+  const raw = fs.readFileSync(configPath, "utf8");
+  return JSON.parse(raw);
+}
+
+/**
+ * Process a single software entry: resolve latest stable, compare with tracked
+ * version, download if new, and alert.
+ */
+async function processEntry(entry, config, currentState) {
+  const source = SOURCES[entry.source];
+  if (!source) {
+    logger.error(`Unknown source "${entry.source}" for ${entry.id}. Skipping.`);
+    return;
+  }
+
+  logger.info(`Checking ${entry.name} (${entry.repo || entry.source})...`);
+
+  let latest;
+  try {
+    latest = await source.resolveLatest(entry);
+  } catch (err) {
+    logger.error(`Failed to resolve latest for ${entry.name}: ${err.message}`);
+    return;
+  }
+
+  const previous = state.get(currentState, entry.id);
+  const previousVersion = previous ? previous.fetchedVersion : null;
+  const nowIso = new Date().toISOString();
+
+  logger.info(
+    `${entry.name}: latest stable = ${latest.version} | last fetched = ${previousVersion || "none"}`
+  );
+
+  // Record the check + latest known version regardless of download outcome.
+  state.update(currentState, entry.id, {
+    lastCheckedAt: nowIso,
+    latestVersion: latest.version,
+    latestReleaseUrl: latest.releaseUrl,
+    latestPublishedAt: latest.publishedAt,
+  });
+
+  const isNew = previousVersion !== latest.version;
+  if (!isNew) {
+    logger.info(`${entry.name} is already up to date (${latest.version}). No download needed.`);
+    state.save(currentState);
+    return;
+  }
+
+  // New version -> download into the configured download directory.
+  logger.info(`New version detected for ${entry.name}: ${latest.version}. Downloading...`);
+
+  let result;
+  try {
+    result = await downloader.fetchAsset(config.downloadDir, latest.assetName, latest.downloadUrl);
+  } catch (err) {
+    logger.error(`Download failed for ${entry.name} ${latest.version}: ${err.message}`);
+    state.save(currentState);
+    return;
+  }
+
+  const sizeMb = (result.bytes / (1024 * 1024)).toFixed(2);
+  if (result.skipped) {
+    logger.info(`File already present (${result.filePath}, ${sizeMb} MB); recording version.`);
+  } else {
+    logger.success(`Downloaded ${entry.name} ${latest.version} (${sizeMb} MB) to ${result.filePath}`);
+  }
+
+  state.update(currentState, entry.id, {
+    fetchedVersion: latest.version,
+    fetchedAt: nowIso,
+    assetName: latest.assetName,
+    filePath: result.filePath,
+  });
+  state.save(currentState);
+
+  alerter.alertNewVersion({
+    name: entry.name,
+    version: latest.version,
+    previousVersion,
+    filePath: result.filePath,
+  });
+}
+
+/**
+ * Run one full check cycle across all enabled software entries.
+ */
+async function runOnce() {
+  logger.info("=== Software fetch cycle started ===");
+  const config = loadConfig();
+  const currentState = state.load();
+
+  const entries = (config.software || []).filter((e) => e.enabled !== false);
+  if (entries.length === 0) {
+    logger.warn("No enabled software entries in config.");
+  }
+
+  for (const entry of entries) {
+    await processEntry(entry, config, currentState);
+  }
+
+  logger.info("=== Software fetch cycle finished ===");
+}
+
+/**
+ * Print a human-readable status report from tracked state + config.
+ */
+function printStatus() {
+  const config = loadConfig();
+  const currentState = state.load();
+
+  console.log("\nSoftware Fetcher — Status");
+  console.log("Download directory: " + config.downloadDir);
+  console.log("-".repeat(70));
+
+  for (const entry of config.software || []) {
+    const s = state.get(currentState, entry.id) || {};
+    console.log(`\n${entry.name} [${entry.id}]`);
+    console.log(`  Enabled           : ${entry.enabled !== false}`);
+    console.log(`  Last fetched ver. : ${s.fetchedVersion || "never"}`);
+    console.log(`  Last fetched at   : ${s.fetchedAt || "-"}`);
+    console.log(`  Latest known ver. : ${s.latestVersion || "unknown"}`);
+    console.log(`  Last checked at   : ${s.lastCheckedAt || "-"}`);
+    console.log(`  Saved file        : ${s.filePath || "-"}`);
+    if (s.fetchedVersion && s.latestVersion && s.fetchedVersion !== s.latestVersion) {
+      console.log(`  >> UPDATE AVAILABLE: ${s.fetchedVersion} -> ${s.latestVersion}`);
+    }
+  }
+  console.log("");
+}
+
+module.exports = { runOnce, printStatus, loadConfig };
