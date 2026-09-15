@@ -10,9 +10,17 @@ const state = require("./state");
 const downloader = require("./downloader");
 const alerter = require("./alerter");
 const githubSource = require("./sources/github");
+const directSource = require("./sources/direct");
+const jsonFeedSource = require("./sources/json-feed");
+const scrapeSource = require("./sources/scrape");
+const sourceforgeSource = require("./sources/sourceforge");
 
 const SOURCES = {
   github: githubSource,
+  direct: directSource,
+  "json-feed": jsonFeedSource,
+  scrape: scrapeSource,
+  sourceforge: sourceforgeSource,
 };
 
 // Project root is one level up from src/.
@@ -72,9 +80,23 @@ function loadConfig() {
 
 /**
  * Process a single software entry: resolve latest stable, compare with tracked
- * version, download if new, and alert.
+ * version (or content fingerprint), download if new, and alert.
  */
 async function processEntry(entry, config, currentState) {
+  // Tier 3 / manual entries: nothing to fetch automatically. Just note them.
+  if (entry.source === "manual") {
+    logger.info(
+      `${entry.name}: manual acquisition required — ${entry.note || "see vendor."} Skipping.`
+    );
+    state.update(currentState, entry.id, {
+      lastCheckedAt: new Date().toISOString(),
+      manual: true,
+      note: entry.note || null,
+    });
+    state.save(currentState);
+    return;
+  }
+
   const source = SOURCES[entry.source];
   if (!source) {
     logger.error(`Unknown source "${entry.source}" for ${entry.id}. Skipping.`);
@@ -93,10 +115,15 @@ async function processEntry(entry, config, currentState) {
 
   const previous = state.get(currentState, entry.id);
   const previousVersion = previous ? previous.fetchedVersion : null;
+  const previousFingerprint = previous ? previous.fingerprint : null;
   const nowIso = new Date().toISOString();
 
+  const useFingerprint = latest.versionStrategy === "content-hash";
+
   logger.info(
-    `${entry.name}: latest stable = ${latest.version} | last fetched = ${previousVersion || "none"}`
+    `${entry.name}: latest = ${latest.version}` +
+      (useFingerprint ? " (change-tracked)" : "") +
+      ` | last fetched = ${previousVersion || "none"}`
   );
 
   // Record the check + latest known version regardless of download outcome.
@@ -105,9 +132,19 @@ async function processEntry(entry, config, currentState) {
     latestVersion: latest.version,
     latestReleaseUrl: latest.releaseUrl,
     latestPublishedAt: latest.publishedAt,
+    latestFingerprint: latest.fingerprint || null,
   });
 
-  const isNew = previousVersion !== latest.version;
+  // Decide whether this is new. For content-hash sources, compare the server
+  // fingerprint; for versioned sources, compare the version string.
+  let isNew;
+  if (useFingerprint) {
+    const alreadyHave = previous && previous.filePath && fs.existsSync(previous.filePath);
+    isNew = !alreadyHave || previousFingerprint !== latest.fingerprint;
+  } else {
+    isNew = previousVersion !== latest.version;
+  }
+
   if (!isNew) {
     logger.info(`${entry.name} is already up to date (${latest.version}). No download needed.`);
     state.save(currentState);
@@ -138,6 +175,7 @@ async function processEntry(entry, config, currentState) {
     fetchedAt: nowIso,
     assetName: latest.assetName,
     filePath: result.filePath,
+    fingerprint: latest.fingerprint || null,
   });
   state.save(currentState);
 
@@ -182,7 +220,15 @@ function printStatus() {
 
   for (const entry of config.software || []) {
     const s = state.get(currentState, entry.id) || {};
+
+    if (entry.source === "manual") {
+      console.log(`\n${entry.name} [${entry.id}]  (MANUAL / not auto-fetched)`);
+      console.log(`  Reason            : ${entry.note || "requires manual acquisition"}`);
+      continue;
+    }
+
     console.log(`\n${entry.name} [${entry.id}]`);
+    console.log(`  Source            : ${entry.source}`);
     console.log(`  Enabled           : ${entry.enabled !== false}`);
     console.log(`  Last fetched ver. : ${s.fetchedVersion || "never"}`);
     console.log(`  Last fetched at   : ${s.fetchedAt || "-"}`);

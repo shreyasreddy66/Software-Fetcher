@@ -3,9 +3,10 @@
 const fs = require("fs");
 const path = require("path");
 const https = require("https");
+const http = require("http");
 
 /**
- * Download a file over HTTPS to a destination path, following redirects.
+ * Download a file to a destination path, following redirects.
  * GitHub asset URLs redirect to a signed storage URL, so redirect handling
  * is required. Downloads to a temporary .part file then renames on success.
  *
@@ -22,7 +23,11 @@ function downloadFile(url, destPath, redirectCount = 0) {
       headers: { "User-Agent": "software-fetcher" },
     };
 
-    https
+    // Pick the right client based on the URL scheme so http:// redirect
+    // targets (e.g. some mirror links) are followed correctly.
+    const client = url.startsWith("http://") ? http : https;
+
+    client
       .get(url, options, (res) => {
         const { statusCode } = res;
 
