@@ -40,6 +40,7 @@ CRON/                         <- application code (this project)
     state.js                  <- persisted version tracking
     logger.js                 <- console + file logging (logs/fetcher.log)
     alerter.js                <- desktop notification + log alert
+    emailer.js                <- SMTP run-summary email (nodemailer)
     http.js                   <- shared HTTPS helpers (getText/getJson/headInfo)
     template.js               <- ${version} template substitution + transforms
     sources/                  <- where to find the latest version
@@ -53,7 +54,8 @@ CRON/                         <- application code (this project)
       folder.js               <- copy to a local/UNC folder
       nexus.js                <- upload to a Nexus raw repository (HTTP PUT)
   scripts/register-task.ps1   <- registers the daily Windows Scheduled Task
-  logs/                        <- runtime logs (fetcher.log)
+  scripts/local-mailbox.js    <- local SMTP catcher for previewing emails
+  logs/                        <- runtime logs (fetcher.log, last-report.txt)
   state/versions.json          <- tracked versions (created on first run)
   state/staging/               <- transient download staging (auto-cleaned)
 ```
@@ -454,13 +456,59 @@ set `"enabled": true`.
 After every run the tool logs a one-line cycle summary (downloaded / updates
 available / up-to-date / errors) and prints per-item results as it goes. New
 downloads and newly-detected versions also raise a desktop notification via
-`node-notifier`. Everything is written to `logs/fetcher.log` as well.
+`node-notifier`. Everything is written to `logs/fetcher.log`, and the summary is
+saved to `logs/last-report.txt`.
+
+### Email summary
+
+If SMTP is configured, the same run summary is emailed after each run (via
+[Nodemailer](https://nodemailer.com/)). The message has two sections:
+
+- **Downloaded** — a table of what was fetched, with a link to each delivered
+  location (folder path and/or Nexus URL).
+- **Update available — manual action required** — the detect-only and manual
+  items whose version changed, each with a **Download** link and its note. For
+  scrape items the link is the real version-specific installer URL; for licensed
+  items (Adobe, Office) it's the vendor download/deployment page (`infoUrl`).
+
+SMTP settings come from **environment variables** (no secrets in the repo):
+
+| Env var            | Default | Purpose                                       |
+| ------------------ | ------- | --------------------------------------------- |
+| `SMTP_HOST`        | —       | SMTP server (required to send)                |
+| `SMTP_PORT`        | `587`   | SMTP port (`465` for implicit TLS)            |
+| `SMTP_SECURE`      | `false` | `true` for implicit TLS (port 465)            |
+| `SMTP_USER`        | —       | Username (omit for unauthenticated relays)    |
+| `SMTP_PASS`        | —       | Password/token                                |
+| `ALERT_EMAIL_FROM` | —       | From address                                  |
+| `ALERT_EMAIL_TO`   | —       | Recipients (comma-separated; required to send)|
+
+If `SMTP_HOST` or `ALERT_EMAIL_TO` is unset, no email is sent — the summary is
+just written to `logs/last-report.txt`. Verify settings with `--test-email`
+(sends one diagnostic message). Nodemailer only sends *through* an SMTP server;
+to reach a real inbox point it at an internal relay, Gmail (app password), AWS
+SES, etc.
+
+### Preview the email locally (no provider, no delivery)
+
+A bundled SMTP catcher lets you see the rendered email without any account:
+
+```powershell
+npm run mailbox            # terminal 1: local SMTP catcher (127.0.0.1:1025)
+npm run check:local        # terminal 2: full run, summary sent to the catcher
+# or: npm run test-email:local   # just a one-off test message
+```
+
+Each captured message is saved as an `.eml` in `logs/inbox/` and opened with
+your default mail app. The `--local` flag points SMTP at the catcher with no
+auth and overrides nothing you've exported.
 
 > Scheduled-task note: env vars set in a shell don't automatically reach the
-> Windows Scheduled Task. If you use the Nexus destination or `DOWNLOAD_DIR`,
-> set those vars as **machine/user environment variables** (System Properties →
-> Environment Variables, or `[Environment]::SetEnvironmentVariable(...,'Machine')`)
-> so the task's `node` process inherits them.
+> Windows Scheduled Task. If you use email, the Nexus destination, or
+> `DOWNLOAD_DIR`, set those vars as **machine/user environment variables**
+> (System Properties → Environment Variables, or
+> `[Environment]::SetEnvironmentVariable(...,'Machine')`) so the task's `node`
+> process inherits them.
 
 ### Notes on stability filtering
 
@@ -485,12 +533,13 @@ downloads and newly-detected versions also raise a desktop notification via
   and report "update available"; they alert once per new version, not every run.
 - **Resilient cycle:** a failure on one entry is logged and the run continues —
   one broken source never blocks the others.
-- **Alerts:** desktop notifications use `node-notifier`; if they don't appear,
-  the same information is in `logs/fetcher.log`.
+- **Alerts:** desktop notifications use `node-notifier`; the run summary can
+  also be emailed (see [Email summary](#email-summary)). Both degrade gracefully
+  — the same information is always in `logs/fetcher.log` / `logs/last-report.txt`.
 - **GitHub rate limits:** unauthenticated requests are limited (~60/hour per IP).
   A once-daily check is far below that.
 - **Scrape fragility:** `scrape` sources depend on page/markup that vendors can
   change without notice. If one stops resolving, update its `versionRegex` or
   `versionUrl`. Prefer `github`/`json-feed`/`sourceforge` when available.
-- **Secrets:** Nexus credentials are read only from environment variables, never
-  the config file. Keep them out of source control.
+- **Secrets:** Nexus and SMTP credentials are read only from environment
+  variables, never the config file. Keep them out of source control.

@@ -11,6 +11,7 @@ const downloader = require("./downloader");
 const alerter = require("./alerter");
 const destinations = require("./destinations");
 const template = require("./template");
+const emailer = require("./emailer");
 const githubSource = require("./sources/github");
 const directSource = require("./sources/direct");
 const jsonFeedSource = require("./sources/json-feed");
@@ -181,12 +182,29 @@ async function detectVersion(entry, currentState, report) {
       (acknowledged ? ` | acknowledged = ${acknowledged}` : "")
   );
 
+  // Work out a "where to get it" link for the email/status:
+  //  1. a real download URL the resolver produced (scrape/json-feed with a
+  //     downloadUrl template), else
+  //  2. an explicit infoUrl on the entry (or its versionCheck) — e.g. a vendor
+  //     product page for licensed software, else
+  //  3. null (nothing to link).
+  const downloadLink =
+    resolved.downloadUrl ||
+    entry.infoUrl ||
+    (entry.versionCheck && entry.versionCheck.infoUrl) ||
+    null;
+
+  // Persist the link so `--status` can show it too.
+  state.update(currentState, entry.id, { detectedLink: downloadLink });
+  state.save(currentState);
+
   if (changed && latestVersion !== acknowledged) {
     report.available.push({
       name: entry.name,
       version: latestVersion,
       previousVersion: previousDetected,
       note: entry.note || (isManual ? "Manual install required." : "Download/install manually."),
+      link: downloadLink,
     });
     alerter.alertVersionAvailable({
       name: entry.name,
@@ -388,6 +406,13 @@ async function runOnce() {
       `${report.available.length} update(s) available (manual), ` +
       `${report.upToDate.length} up-to-date, ${report.errors.length} error(s).`
   );
+
+  // Email the run summary (or write it to logs/last-report.txt if SMTP unset).
+  try {
+    await emailer.sendRunSummary(config, report);
+  } catch (err) {
+    logger.error(`Emailer error: ${err.message}`);
+  }
 
   logger.info("=== Software fetch cycle finished ===");
   return report;

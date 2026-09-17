@@ -2,6 +2,7 @@
 
 const logger = require("./logger");
 const fetcher = require("./fetcher");
+const emailer = require("./emailer");
 
 let cron = null;
 try {
@@ -16,11 +17,41 @@ function parseArgs(argv) {
     once: args.includes("--once"),
     daemon: args.includes("--daemon"),
     status: args.includes("--status"),
+    testEmail: args.includes("--test-email"),
+    local: args.includes("--local"),
   };
+}
+
+/**
+ * Point email at the local SMTP catcher (scripts/local-mailbox.js) without
+ * requiring any environment variables. Only fills values not already set, so
+ * real env vars still take precedence.
+ */
+function applyLocalMailDefaults() {
+  const set = (k, v) => {
+    if (!process.env[k]) process.env[k] = v;
+  };
+  set("SMTP_HOST", "127.0.0.1");
+  set("SMTP_PORT", process.env.MAILBOX_PORT || "1025");
+  set("SMTP_SECURE", "false");
+  set("ALERT_EMAIL_FROM", "Software Fetcher <fetcher@localhost>");
+  set("ALERT_EMAIL_TO", "you@localhost");
+  logger.info("Using local SMTP catcher defaults (127.0.0.1). Start it with: npm run mailbox");
 }
 
 async function main() {
   const opts = parseArgs(process.argv);
+
+  if (opts.local) {
+    applyLocalMailDefaults();
+  }
+
+  // Send a single diagnostic email to verify SMTP settings, then exit.
+  if (opts.testEmail) {
+    const config = fetcher.loadConfig();
+    const result = await emailer.sendTestEmail(config);
+    process.exit(result.sent ? 0 : 1);
+  }
 
   // Status report only.
   if (opts.status) {

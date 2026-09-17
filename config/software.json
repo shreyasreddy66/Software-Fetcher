@@ -26,13 +26,15 @@
       "source": "scrape",
       "versionUrl": "https://www.7-zip.org/download.html",
       "versionRegex": "Download 7-Zip ([0-9.]+)",
-      "note": "Detect-only. Download URL template (if re-enabled): https://www.7-zip.org/a/7z${versionDigits}-x64.exe"
+      "downloadUrl": "https://www.7-zip.org/a/7z${versionDigits}-x64.exe",
+      "note": "Detect-only."
     },
     {
       "id": "acrobat-pro",
       "name": "Adobe Acrobat Pro",
       "enabled": false,
       "source": "manual",
+      "infoUrl": "https://helpx.adobe.com/acrobat/kb/acrobat-downloads.html",
       "note": "Licensed product. No public standalone installer; deploy via Adobe Admin Console / Creative Cloud packager. Version detection only.",
       "versionCheck": {
         "source": "json-feed",
@@ -45,6 +47,7 @@
       "name": "Adobe Acrobat Reader",
       "enabled": false,
       "source": "manual",
+      "infoUrl": "https://get.adobe.com/reader/enterprise/",
       "note": "Distributed via Adobe's enterprise distribution program under terms. Version detection only.",
       "versionCheck": {
         "source": "json-feed",
@@ -109,6 +112,7 @@
       "source": "scrape",
       "versionUrl": "https://download.gimp.org/gimp/v3.2/windows/",
       "versionRegex": "LATEST-IS-([0-9.]+)",
+      "downloadUrl": "https://download.gimp.org/gimp/v${versionMinor}/windows/gimp-${version}-setup.exe",
       "note": "Detect-only. Tracks the GIMP 3.2 series via the LATEST-IS marker (excludes RCs). When GIMP moves to 3.4, update the v3.2 path."
     },
     {
@@ -134,6 +138,7 @@
       "name": "Microsoft Office 365",
       "enabled": false,
       "source": "manual",
+      "infoUrl": "https://config.office.com/deploymentsettings",
       "note": "Deployed via the Office Deployment Tool (setup.exe + configuration.xml), not a single installer. Version detection tracks the Current Channel build.",
       "versionCheck": {
         "source": "scrape",
@@ -146,6 +151,7 @@
       "name": "Microsoft Office 2024",
       "enabled": false,
       "source": "manual",
+      "infoUrl": "https://config.office.com/deploymentsettings",
       "note": "Volume/perpetual license; deployed via Office Deployment Tool. Version detection tracks the Microsoft 365 Current Channel build as a proxy for the latest available build.",
       "versionCheck": {
         "source": "scrape",
@@ -241,7 +247,8 @@
       "versionUrl": "https://ftp.postgresql.org/pub/pgadmin/pgadmin4/",
       "versionRegex": "v([0-9]+\\.[0-9]+)/",
       "pickMax": true,
-      "note": "Detect-only. Download URL template (if re-enabled): https://ftp.postgresql.org/pub/pgadmin/pgadmin4/v${version}/windows/pgadmin4-${version}-x64.exe"
+      "downloadUrl": "https://ftp.postgresql.org/pub/pgadmin/pgadmin4/v${version}/windows/pgadmin4-${version}-x64.exe",
+      "note": "Detect-only."
     },
     {
       "id": "putty",
@@ -250,7 +257,8 @@
       "source": "scrape",
       "versionUrl": "https://the.earth.li/~sgtatham/putty/latest/w64/",
       "versionRegex": "putty-64bit-([0-9.]+)-installer\\.msi",
-      "note": "Detect-only. Download URL template (if re-enabled): https://the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-${version}-installer.msi"
+      "downloadUrl": "https://the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-${version}-installer.msi",
+      "note": "Detect-only."
     },
     {
       "id": "pyscripter",
