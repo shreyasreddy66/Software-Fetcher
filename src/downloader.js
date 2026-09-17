@@ -90,4 +90,32 @@ async function fetchAsset(downloadDir, assetName, downloadUrl) {
   return { ...result, skipped: false };
 }
 
-module.exports = { fetchAsset, downloadFile };
+const STAGING_DIR = path.join(__dirname, "..", "state", "staging");
+
+/**
+ * Download an asset once into a private staging directory. The caller then
+ * ships it to one or more destinations (folder, Nexus, ...) and cleans it up.
+ *
+ * @returns {Promise<{stagedPath: string, bytes: number}>}
+ */
+async function stageAsset(assetName, downloadUrl) {
+  if (!fs.existsSync(STAGING_DIR)) {
+    fs.mkdirSync(STAGING_DIR, { recursive: true });
+  }
+  const stagedPath = path.join(STAGING_DIR, assetName);
+  const result = await downloadFile(downloadUrl, stagedPath);
+  return { stagedPath, bytes: result.bytes };
+}
+
+/**
+ * Remove a staged file (best effort; ignores errors).
+ */
+function cleanupStaged(stagedPath) {
+  try {
+    if (stagedPath && fs.existsSync(stagedPath)) fs.unlinkSync(stagedPath);
+  } catch (_) {
+    /* ignore */
+  }
+}
+
+module.exports = { fetchAsset, downloadFile, stageAsset, cleanupStaged, STAGING_DIR };

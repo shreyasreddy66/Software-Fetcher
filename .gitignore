@@ -3,3 +3,4 @@ logs/
 state/
 downloads/
 *.log
+.env

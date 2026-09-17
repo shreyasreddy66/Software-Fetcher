@@ -94,9 +94,8 @@ async function resolveLatest(entry) {
   if (!entry.versionUrl) {
     throw new Error(`json-feed source for "${entry.id}" requires "versionUrl".`);
   }
-  if (!entry.downloadUrl) {
-    throw new Error(`json-feed source for "${entry.id}" requires a "downloadUrl" template.`);
-  }
+  // downloadUrl is optional: when omitted, this resolves the version only
+  // (used for "version-only detection" of non-downloadable/manual software).
 
   const json = await http.getJson(entry.versionUrl);
 
@@ -111,6 +110,10 @@ async function resolveLatest(entry) {
   version = version != null ? String(version).trim() : "";
   if (!version) {
     throw new Error(`json-feed: could not extract version for "${entry.id}".`);
+  }
+
+  if (!entry.downloadUrl) {
+    return { version, assetName: null, downloadUrl: null };
   }
 
   const vars = buildVersionVars(version);

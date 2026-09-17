@@ -1,22 +1,32 @@
 # Software Fetcher
 
-A Node.js backend that detects and fetches the latest **stable** releases of
-configurable software, saves the installers into a download directory, tracks
-which version was last fetched, and alerts you when a new version is downloaded.
+A Node.js backend that detects the latest **stable** releases of configurable
+software. For most apps it **downloads** the installer and delivers it to one or
+more destinations (a local/UNC folder and/or a Nexus repository). For apps that
+can't be auto-downloaded (licensed or bot-blocked) it runs in **detect-only**
+mode — it still tells you a new version is out so you can grab it yourself.
 
-Runs on a daily schedule (cron-style). Ships configured for 20+ applications
+Runs on a daily schedule (cron-style). Ships configured for 25+ applications
 (Notepad++, Chrome, Firefox, Node.js, VS Code, Git, 7-Zip, the .NET runtimes,
-AWS tooling, and more), and is easy to extend to others by editing one config
-file.
+AWS tooling, Adobe, Office, and more), and is easy to extend by editing one
+config file.
 
 ## What it does
 
-1. Checks each configured software for its latest **stable** release
-   (pre-releases / betas / alphas are ignored).
-2. Compares that against the last version it fetched.
-3. If a newer version exists, downloads the installer into the download folder.
-4. Records the version + timestamp so it can report what is installed vs latest.
-5. Fires an alert (desktop notification + log) when a new installer is fetched.
+Each entry runs in one of two **modes**:
+
+**Download mode** (default for `github`, `direct`, `json-feed`, `sourceforge`):
+1. Resolve the latest **stable** version (pre-releases / betas / alphas ignored).
+2. Compare against the last version fetched.
+3. If newer, download the installer once and **deliver it to every configured
+   destination** (folder, Nexus, or both).
+4. Record version + timestamp; alert (desktop + log).
+
+**Detect-only mode** (`scrape` sources and `manual` entries):
+1. Resolve the latest version — **no download**.
+2. Compare against the last detected version.
+3. If newer, flag it as "update available — install it yourself" (in the
+   status report and the desktop/log alert).
 
 ## Layout
 
@@ -32,21 +42,27 @@ CRON/                         <- application code (this project)
     alerter.js                <- desktop notification + log alert
     http.js                   <- shared HTTPS helpers (getText/getJson/headInfo)
     template.js               <- ${version} template substitution + transforms
-    sources/
+    sources/                  <- where to find the latest version
       github.js               <- GitHub Releases "latest stable" resolver
       direct.js               <- stable/unversioned URL + change detection
       json-feed.js            <- version from a JSON API + templated URL
       scrape.js               <- version from an HTML page + templated URL
       sourceforge.js          <- SourceForge best_release.json resolver
+    destinations/             <- where downloaded installers are delivered
+      index.js                <- dispatcher (ships one file to all destinations)
+      folder.js               <- copy to a local/UNC folder
+      nexus.js                <- upload to a Nexus raw repository (HTTP PUT)
   scripts/register-task.ps1   <- registers the daily Windows Scheduled Task
-  logs/                        <- runtime logs (created on first run)
+  logs/                        <- runtime logs (fetcher.log)
   state/versions.json          <- tracked versions (created on first run)
+  state/staging/               <- transient download staging (auto-cleaned)
 ```
 
-Downloaded installers are saved to the folder set by `downloadDir` in
-`config/software.json`. **By default this is a `downloads/` folder inside the
-project**, so the tool works on any machine with no path edits. See
-[Choosing where downloads go](#choosing-where-downloads-go) to customize it.
+Downloaded installers are delivered to whatever is listed in the
+`destinations` array in `config/software.json`. **By default that's a single
+`downloads/` folder inside the project**, so the tool works on any machine with
+no edits. You can add a Nexus destination, more folders, or both — see
+[Destinations](#destinations).
 
 ## Install
 
@@ -81,6 +97,8 @@ Run as a long-lived daemon that self-schedules daily (keeps a process alive):
 npm run daemon
 # or: node src/index.js --daemon
 ```
+
+
 
 ## Daily schedule (the "cron job")
 
@@ -121,12 +139,15 @@ The default schedule is `0 9 * * *` (09:00 every day).
 
 ## Configuration
 
-Edit `config/software.json`:
+Edit `config/software.json`. Top-level shape:
 
 ```json
 {
-  "downloadDir": "",
   "schedule": "0 9 * * *",
+  "destinations": [
+    { "type": "folder", "enabled": true, "path": "", "envOverride": true },
+    { "type": "nexus", "enabled": false, "repo": "software-installers", "prefix": "software" }
+  ],
   "software": [
     {
       "id": "notepad++",
@@ -140,38 +161,126 @@ Edit `config/software.json`:
 }
 ```
 
+Top-level keys:
+
 | Field          | Meaning                                                             |
 | -------------- | ------------------------------------------------------------------- |
-| `downloadDir`  | Folder where installers are saved. Leave `""` for the portable default (see below). |
-| `schedule`     | Cron expression for daemon mode.                                    |
-| `id`           | Unique key used for version tracking.                               |
+| `schedule`     | Cron expression for daemon mode (default `0 9 * * *`).              |
+| `destinations` | Where downloaded installers go. See [Destinations](#destinations). Omit for a single default `downloads/` folder. |
+| `software`     | The list of applications to track.                                  |
+
+Per-software keys:
+
+| Field          | Meaning                                                             |
+| -------------- | ------------------------------------------------------------------- |
+| `id`           | Unique key used for version tracking (also the Nexus `app` folder). |
 | `name`         | Human-readable name (used in logs/alerts).                          |
-| `enabled`      | Set `false` to skip an entry.                                       |
-| `source`       | Release source strategy: `github`, `direct`, `json-feed`, `scrape`, `sourceforge`, or `manual`. |
+| `enabled`      | Set `false` to skip an entry (manual/detect entries still detect).  |
+| `source`       | `github`, `direct`, `json-feed`, `scrape`, `sourceforge`, or `manual`. |
+| `mode`         | Optional override: `"download"` or `"detect"`. Defaults per source (see [Modes](#modes)). |
+| `note`         | Free text shown in status (e.g. why an item is manual).             |
+| `nexusApp`     | Folder name used under the download dir / Nexus prefix (defaults to `id`). |
+| `versionSeparator` | Separator used when appending the version to filenames (default `_`). |
 
 Fields beyond these depend on the `source` — see [Source types](#source-types).
 
-### Choosing where downloads go
+### Versioned filenames
 
-`downloadDir` is portable — it works on any machine without editing paths.
-The value is resolved as follows:
+The resolved version is **always** inserted into the delivered filename, before
+the extension:
 
-| `downloadDir` value      | Resolves to                                          |
+```
+AmazonSSMAgentSetup.exe   ->   AmazonSSMAgentSetup_1.2.3.exe
+```
+
+Details:
+- If the filename **already contains** the version it's left unchanged (so
+  `Firefox-Setup-156.0.exe` and `Git-2.55.0.5-64-bit.exe` stay as-is). In
+  practice this only adds a suffix to version-less installers like
+  `AmazonSSMAgentSetup.exe`, `AWSCLIV2.msi`, or `VSCodeSetup-x64.exe`.
+- Multi-part extensions like `.tar.gz` are preserved; illegal filename
+  characters are replaced with `-`.
+- Change the separator per entry with `"versionSeparator": "-"` (default `_`).
+- **Caveat for `direct` sources:** these have no real version string — their
+  tracked "version" is a date derived from the server's `Last-Modified` header,
+  so the appended value looks like `AmazonSSMAgentSetup_2026-09-08.exe`. It's
+  still unique per change, just not a semver.
+- Previous files are not deleted — each version is kept alongside the others.
+
+## Modes
+
+Every entry resolves to one of two modes:
+
+- **`download`** — resolve the version, download the installer, deliver to all
+  destinations. Default for `github`, `direct`, `json-feed`, `sourceforge`.
+- **`detect`** — resolve the version only and report if it changed; never
+  downloads. Default for `scrape` sources and all `manual` entries.
+
+You can force either with `"mode": "download"` or `"mode": "detect"` on an entry.
+(For example, to make a `scrape` item download again, add `"mode": "download"`
+plus its `downloadUrl`/`assetName`.)
+
+## Destinations
+
+The `destinations` array says where a downloaded installer is delivered. The
+same file is shipped to **every** enabled destination, so you can keep a local
+copy *and* publish to Nexus in one run. If `destinations` is omitted, it
+defaults to a single local folder.
+
+### `folder`
+
+```json
+{ "type": "folder", "enabled": true, "path": "", "envOverride": true }
+```
+
+`path` is portable and resolved as:
+
+| `path` value             | Resolves to                                          |
 | ------------------------ | ---------------------------------------------------- |
-| `""` (empty) or omitted  | `<project>/downloads` (the default)                  |
+| `""` (empty)             | `<project>/downloads` (the default)                  |
 | `"downloads/installers"` | relative to the project root                         |
 | `"${cwd}/installers"`    | `${cwd}` = the project root                          |
 | `"~"` or `"~/Downloads"` | the current user's home directory (any OS)           |
-| `"D:\\Installers"`       | an absolute path, used as-is                         |
+| `"D:\\Installers"` or `"\\\\server\\share"` | an absolute / UNC path, used as-is |
 
-You can also override the directory at runtime without touching the config by
-setting the `DOWNLOAD_DIR` environment variable:
+When `envOverride` is `true`, the `DOWNLOAD_DIR` environment variable overrides
+`path` at runtime. The folder is created automatically if missing. Add more than
+one `folder` entry to copy to multiple locations.
 
-```powershell
-$env:DOWNLOAD_DIR = "D:\Installers"; npm run check
+### `nexus`
+
+Uploads to a **Nexus raw (hosted) repository** with an HTTP `PUT`.
+
+```json
+{ "type": "nexus", "enabled": true,
+  "repo": "software-installers", "prefix": "software",
+  "layout": "${prefix}/${app}/${version}/${file}" }
 ```
 
-The chosen folder is created automatically if it doesn't exist.
+The object path defaults to `software/<app>/<version>/<file>`, e.g.:
+
+```
+https://<nexus>/repository/software-installers/software/notepad++/8.9.8/npp.8.9.8.Installer.x64.exe
+```
+
+- `repo` — the raw hosted repository name (required)
+- `prefix` — top-level folder inside the repo (default `software`)
+- `layout` — path template; vars: `${prefix}` `${app}` (the entry `id`)
+  `${version}` `${file}` (the asset filename)
+
+Base URL and credentials come from **environment variables** so no secrets live
+in the repo:
+
+| Env var          | Purpose                                             |
+| ---------------- | --------------------------------------------------- |
+| `NEXUS_URL`      | Base URL, e.g. `https://nexus.example.com`          |
+| `NEXUS_USERNAME` | Repo user with write access                         |
+| `NEXUS_PASSWORD` | Password or token                                   |
+
+Set up on the Nexus side: create a **raw (hosted)** repository (e.g.
+`software-installers`) and a user/role with create/update on it. Then set
+`enabled: true` on the destination and export the three env vars. A successful
+upload returns HTTP 201; the status report shows the resulting URLs.
 
 ## Source types
 
@@ -205,7 +314,8 @@ download happens only when that fingerprint changes.
 ```
 
 - `url` — the stable download URL
-- `assetName` — filename to save as (defaults to the URL basename)
+- `assetName` — filename to save as (defaults to the URL basename); the version
+  is appended automatically (see [Versioned filenames](#versioned-filenames))
 
 ### `json-feed`
 
@@ -262,12 +372,29 @@ Uses a project's `best_release.json` API, preferring the Windows release.
 ### `manual`
 
 For software that cannot be auto-fetched (licensed, enterprise-only, or
-bot-blocked). Nothing is downloaded; the entry is documented in `--status`.
+bot-blocked). Nothing is downloaded. Optionally add a `versionCheck` block so it
+still **detects new versions** and reports "update available — install yourself"
+in the status report and the alert.
 
 ```json
-{ "id": "office-365", "name": "Microsoft Office 365", "enabled": false,
-  "source": "manual", "note": "Deployed via the Office Deployment Tool ..." }
+{ "id": "acrobat-reader", "name": "Adobe Acrobat Reader", "enabled": false,
+  "source": "manual",
+  "note": "Distributed via Adobe's enterprise program. Version detection only.",
+  "versionCheck": {
+    "source": "json-feed",
+    "versionUrl": "https://rdc.adobe.io/reader/products?lang=en&site=us&os=Windows%2011&api_key=dc-get-adobereader-cdn",
+    "versionField": "products.reader.0.version"
+  } }
 ```
+
+- `note` — why it's manual / how to obtain it (shown in status)
+- `versionCheck` — optional; a nested source spec (`json-feed`, `scrape`, ...)
+  with the fields that source needs to extract a version (no `downloadUrl`).
+  Omit it for items with no usable version feed (they stay purely informational).
+
+To silence "update available" alerts for a version you've already installed by
+hand, set `"acknowledgedVersion": "<version>"` on that entry in
+`state/versions.json`.
 
 ### Template variables
 
@@ -284,36 +411,56 @@ all derived from the extracted version (e.g. version `24.09`):
 
 ## Configured software
 
-Enabled and auto-fetched:
+**Downloaded** (installer fetched and delivered to destinations):
 
 | Software | Source | Software | Source |
 | --- | --- | --- | --- |
-| 7-Zip | scrape | Microsoft Edge WebView2 | direct |
-| AWS CLI v2 | direct | Visual C++ Redist (x64) | direct |
-| CloudWatch Agent | direct | Visual C++ Redist (x86) | direct |
-| .NET Desktop Runtime 8 | direct | Visual Studio Code | direct |
-| .NET Desktop Runtime 10 | direct | Node.js | json-feed |
-| GIMP | scrape | Notepad++ | github |
-| Git | github | pgAdmin 4 | scrape |
-| Google Chrome | direct | PuTTY | scrape |
+| AWS CLI v2 | direct | Microsoft Edge WebView2 | direct |
+| CloudWatch Agent | direct | Visual C++ Redist (x64) | direct |
+| .NET Desktop Runtime 8 | direct | Visual C++ Redist (x86) | direct |
+| .NET Desktop Runtime 10 | direct | Visual Studio Code | direct |
+| Git | github | Node.js | json-feed |
+| Google Chrome | direct | Notepad++ | github |
 | Mozilla Firefox | json-feed | PyScripter | sourceforge |
 | SSM Agent | direct | WinSCP | sourceforge |
 
-Listed but **not** auto-fetched (`source: manual`, `enabled: false`) — each has
-a `note` in the config explaining why and how to obtain it:
+**Detect-only** (`scrape` — reports new version, no download):
 
-- **Adobe Acrobat Pro** — licensed; deploy via Adobe Admin Console.
-- **Adobe Acrobat Reader** — enterprise distribution program only.
-- **Charismathics** — smartcard middleware, vendor/enterprise channels only.
-- **Microsoft Office 365 / Office 2024** — deployed via the Office Deployment
-  Tool (setup.exe + configuration.xml), not a single installer.
+- 7-Zip, GIMP, pgAdmin 4, PuTTY
+
+**Manual** (`source: manual`, `enabled: false`) — not downloadable; each has a
+`note` explaining how to obtain it. Those marked *(detected)* also report when a
+new version is available:
+
+- **Adobe Acrobat Pro** *(detected)* — licensed; deploy via Adobe Admin Console.
+- **Adobe Acrobat Reader** *(detected)* — enterprise distribution program only.
+- **Microsoft Office 365** *(detected)* — Office Deployment Tool; detection
+  tracks the Microsoft 365 Current Channel build.
+- **Microsoft Office 2024** *(detected)* — same as above (Current Channel build
+  as a proxy for the latest available build).
+- **Charismathics** — smartcard middleware, vendor/enterprise channels only; no
+  version feed.
 - **Microsoft Visual Studio Pro** — licensed; use `vs_professional.exe --layout`
-  for an offline layout.
+  for an offline layout; no simple version feed.
 - **FileZilla** — the download site returns HTTP 403 to automated requests, so
-  it can't be fetched without spoofing a browser.
+  neither download nor detection works without spoofing a browser.
 
-To auto-fetch any of these later, point its entry at an approved
-`direct`/`scrape`/`sourceforge` source and set `"enabled": true`.
+To start downloading a detect-only or manual item, add `"mode": "download"` with
+a `downloadUrl`/`assetName` (or point it at a `direct`/`sourceforge` source) and
+set `"enabled": true`.
+
+## Run summary
+
+After every run the tool logs a one-line cycle summary (downloaded / updates
+available / up-to-date / errors) and prints per-item results as it goes. New
+downloads and newly-detected versions also raise a desktop notification via
+`node-notifier`. Everything is written to `logs/fetcher.log` as well.
+
+> Scheduled-task note: env vars set in a shell don't automatically reach the
+> Windows Scheduled Task. If you use the Nexus destination or `DOWNLOAD_DIR`,
+> set those vars as **machine/user environment variables** (System Properties →
+> Environment Variables, or `[Environment]::SetEnvironmentVariable(...,'Machine')`)
+> so the task's `node` process inherits them.
 
 ### Notes on stability filtering
 
@@ -328,15 +475,22 @@ To auto-fetch any of these later, point its entry at an approved
 
 - **Stable only:** each source targets the vendor's stable channel; see
   [Notes on stability filtering](#notes-on-stability-filtering).
+- **Deliver-then-record:** a downloaded file is staged once, then delivered to
+  all destinations. The version is only marked "fetched" if **at least one**
+  destination succeeds, so a failed Nexus upload (or unreachable folder) is
+  retried on the next run.
 - **No duplicate downloads:** if the tracked version already matches the latest
-  (or, for `direct` sources, the content fingerprint is unchanged and the file
-  is still present), the download is skipped.
-- **Resilient cycle:** a failure on one entry is logged and the run continues to
-  the next — one broken source never blocks the others.
-- **Alerts:** desktop notifications use `node-notifier`. If notifications don't
-  appear, the alert is still written to `logs/fetcher.log`.
+  (or, for `direct` sources, the content fingerprint is unchanged), it's skipped.
+- **Detect-only never downloads:** `scrape`/`manual` items only compare versions
+  and report "update available"; they alert once per new version, not every run.
+- **Resilient cycle:** a failure on one entry is logged and the run continues —
+  one broken source never blocks the others.
+- **Alerts:** desktop notifications use `node-notifier`; if they don't appear,
+  the same information is in `logs/fetcher.log`.
 - **GitHub rate limits:** unauthenticated requests are limited (~60/hour per IP).
   A once-daily check is far below that.
 - **Scrape fragility:** `scrape` sources depend on page/markup that vendors can
   change without notice. If one stops resolving, update its `versionRegex` or
   `versionUrl`. Prefer `github`/`json-feed`/`sourceforge` when available.
+- **Secrets:** Nexus credentials are read only from environment variables, never
+  the config file. Keep them out of source control.

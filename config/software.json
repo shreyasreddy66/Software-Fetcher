@@ -1,6 +1,23 @@
 {
-  "downloadDir": "",
   "schedule": "0 9 * * *",
+
+  "destinations": [
+    {
+      "type": "folder",
+      "enabled": true,
+      "path": "",
+      "envOverride": true
+    },
+    {
+      "type": "nexus",
+      "enabled": false,
+      "repo": "software-installers",
+      "prefix": "software",
+      "layout": "${prefix}/${app}/${file}",
+      "_comment": "Set enabled=true and provide NEXUS_URL, NEXUS_USERNAME, NEXUS_PASSWORD env vars. Uploads to {NEXUS_URL}/repository/{repo}/software/{app}/{file}. The {app} folder is an entry's nexusApp (falling back to its id)."
+    }
+  ],
+
   "software": [
     {
       "id": "7zip",
@@ -9,28 +26,38 @@
       "source": "scrape",
       "versionUrl": "https://www.7-zip.org/download.html",
       "versionRegex": "Download 7-Zip ([0-9.]+)",
-      "downloadUrl": "https://www.7-zip.org/a/7z${versionDigits}-x64.exe",
-      "assetName": "7z-${version}-x64.exe"
+      "note": "Detect-only. Download URL template (if re-enabled): https://www.7-zip.org/a/7z${versionDigits}-x64.exe"
     },
     {
       "id": "acrobat-pro",
       "name": "Adobe Acrobat Pro",
       "enabled": false,
       "source": "manual",
-      "note": "Licensed product. No public standalone installer; deploy via Adobe Admin Console / Creative Cloud packager."
+      "note": "Licensed product. No public standalone installer; deploy via Adobe Admin Console / Creative Cloud packager. Version detection only.",
+      "versionCheck": {
+        "source": "json-feed",
+        "versionUrl": "https://rdc.adobe.io/reader/products?lang=en&site=us&os=Windows%2011&api_key=dc-get-adobereader-cdn",
+        "versionField": "products.dcPro.0.version"
+      }
     },
     {
       "id": "acrobat-reader",
       "name": "Adobe Acrobat Reader",
       "enabled": false,
       "source": "manual",
-      "note": "Free but distributed via Adobe's enterprise distribution program (ftp/rss) under terms; not a clean public direct download. Enable a 'direct' source with an approved Adobe enterprise URL if you have one."
+      "note": "Distributed via Adobe's enterprise distribution program under terms. Version detection only.",
+      "versionCheck": {
+        "source": "json-feed",
+        "versionUrl": "https://rdc.adobe.io/reader/products?lang=en&site=us&os=Windows%2011&api_key=dc-get-adobereader-cdn",
+        "versionField": "products.reader.0.version"
+      }
     },
     {
       "id": "aws-cli-v2",
       "name": "AWS CLI v2",
       "enabled": true,
       "source": "direct",
+      "nexusApp": "aws-cli",
       "url": "https://awscli.amazonaws.com/AWSCLIV2.msi",
       "assetName": "AWSCLIV2.msi"
     },
@@ -39,13 +66,14 @@
       "name": "Charismathics",
       "enabled": false,
       "source": "manual",
-      "note": "Smartcard middleware distributed only through vendor/enterprise channels. No public download."
+      "note": "Smartcard middleware distributed only through vendor/enterprise channels. No public download or version feed."
     },
     {
       "id": "cloudwatch-agent",
       "name": "CloudWatch Agent",
       "enabled": true,
       "source": "direct",
+      "nexusApp": "aws-cloudwatch-agent",
       "url": "https://amazoncloudwatch-agent.s3.amazonaws.com/windows/amd64/latest/amazon-cloudwatch-agent.msi",
       "assetName": "amazon-cloudwatch-agent.msi"
     },
@@ -54,6 +82,7 @@
       "name": ".NET Desktop Runtime 8",
       "enabled": true,
       "source": "direct",
+      "nexusApp": "dot-net-8",
       "url": "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe",
       "assetName": "windowsdesktop-runtime-8-win-x64.exe"
     },
@@ -62,6 +91,7 @@
       "name": ".NET Desktop Runtime 10",
       "enabled": true,
       "source": "direct",
+      "nexusApp": "dot-net-10",
       "url": "https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe",
       "assetName": "windowsdesktop-runtime-10-win-x64.exe"
     },
@@ -70,7 +100,7 @@
       "name": "FileZilla",
       "enabled": false,
       "source": "manual",
-      "note": "filezilla-project.org returns HTTP 403 to automated requests (bot protection), so it cannot be auto-fetched without spoofing a browser. Download manually, or host an approved mirror and switch to a 'direct'/'scrape' source pointing at it."
+      "note": "filezilla-project.org returns HTTP 403 to automated requests (bot protection), so neither download nor version detection works without spoofing a browser. Check manually."
     },
     {
       "id": "gimp",
@@ -79,15 +109,14 @@
       "source": "scrape",
       "versionUrl": "https://download.gimp.org/gimp/v3.2/windows/",
       "versionRegex": "LATEST-IS-([0-9.]+)",
-      "downloadUrl": "https://download.gimp.org/gimp/v${versionMinor}/windows/gimp-${version}-setup.exe",
-      "assetName": "gimp-${version}-setup.exe",
-      "note": "Tracks the GIMP 3.2 series via the LATEST-IS marker (excludes RCs). When GIMP moves to 3.4, update the v3.2 path in versionUrl."
+      "note": "Detect-only. Tracks the GIMP 3.2 series via the LATEST-IS marker (excludes RCs). When GIMP moves to 3.4, update the v3.2 path."
     },
     {
       "id": "git",
       "name": "Git",
       "enabled": true,
       "source": "github",
+      "nexusApp": "git",
       "repo": "git-for-windows/git",
       "assetPattern": "Git-.*-64-bit\\.exe$"
     },
@@ -96,29 +125,40 @@
       "name": "Google Chrome",
       "enabled": true,
       "source": "direct",
+      "nexusApp": "google-chrome",
       "url": "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi",
-      "assetName": "googlechromestandaloneenterprise64.msi",
-      "versionInfoUrl": "https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/stable/versions"
+      "assetName": "googlechromestandaloneenterprise64.msi"
     },
     {
       "id": "office-365",
       "name": "Microsoft Office 365",
       "enabled": false,
       "source": "manual",
-      "note": "Deployed via the Office Deployment Tool (setup.exe + configuration.xml), not a single installer. Use ODT to download channel-versioned bits."
+      "note": "Deployed via the Office Deployment Tool (setup.exe + configuration.xml), not a single installer. Version detection tracks the Current Channel build.",
+      "versionCheck": {
+        "source": "scrape",
+        "versionUrl": "https://learn.microsoft.com/en-us/officeupdates/current-channel",
+        "versionRegex": "Version \\d+ \\(Build ([0-9.]+)\\)"
+      }
     },
     {
       "id": "office-2024",
       "name": "Microsoft Office 2024",
       "enabled": false,
       "source": "manual",
-      "note": "Volume/perpetual license; deployed via Office Deployment Tool with a product-specific configuration.xml. Not a single public installer."
+      "note": "Volume/perpetual license; deployed via Office Deployment Tool. Version detection tracks the Microsoft 365 Current Channel build as a proxy for the latest available build.",
+      "versionCheck": {
+        "source": "scrape",
+        "versionUrl": "https://learn.microsoft.com/en-us/officeupdates/current-channel",
+        "versionRegex": "Version \\d+ \\(Build ([0-9.]+)\\)"
+      }
     },
     {
       "id": "firefox",
       "name": "Mozilla Firefox",
       "enabled": true,
       "source": "json-feed",
+      "nexusApp": "firefox",
       "versionUrl": "https://product-details.mozilla.org/1.0/firefox_versions.json",
       "versionField": "LATEST_FIREFOX_VERSION",
       "downloadUrl": "https://download.mozilla.org/?product=firefox-${version}-ssl&os=win64&lang=en-US",
@@ -129,6 +169,7 @@
       "name": "Microsoft Edge WebView2",
       "enabled": true,
       "source": "direct",
+      "nexusApp": "edge-webview2",
       "url": "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
       "assetName": "MicrosoftEdgeWebview2Setup.exe"
     },
@@ -137,6 +178,7 @@
       "name": "Visual C++ Redistributable (x64)",
       "enabled": true,
       "source": "direct",
+      "nexusApp": "vc-redist-x64",
       "url": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
       "assetName": "vc_redist.x64.exe"
     },
@@ -145,6 +187,7 @@
       "name": "Visual C++ Redistributable (x86)",
       "enabled": true,
       "source": "direct",
+      "nexusApp": "vc-redist-x86",
       "url": "https://aka.ms/vs/17/release/vc_redist.x86.exe",
       "assetName": "vc_redist.x86.exe"
     },
@@ -153,6 +196,7 @@
       "name": "Visual Studio Code",
       "enabled": true,
       "source": "direct",
+      "nexusApp": "vscode",
       "url": "https://update.code.visualstudio.com/latest/win32-x64/stable",
       "assetName": "VSCodeSetup-x64.exe"
     },
@@ -161,13 +205,14 @@
       "name": "Visual Studio Pro",
       "enabled": false,
       "source": "manual",
-      "note": "Licensed. Installed via the vs_professional.exe bootstrapper which downloads components on run; use an offline layout (vs_professional --layout) for redistribution."
+      "note": "Licensed. Installed via the vs_professional.exe bootstrapper; use an offline layout (vs_professional --layout) for redistribution. No simple public version feed."
     },
     {
       "id": "nodejs",
       "name": "Node.js",
       "enabled": true,
       "source": "json-feed",
+      "nexusApp": "nodejs",
       "versionUrl": "https://nodejs.org/dist/index.json",
       "findLatest": {
         "arrayPath": "",
@@ -184,6 +229,7 @@
       "name": "Notepad++",
       "enabled": true,
       "source": "github",
+      "nexusApp": "notepad-plus-plus",
       "repo": "notepad-plus-plus/notepad-plus-plus",
       "assetPattern": "^npp\\..*Installer\\.x64\\.exe$"
     },
@@ -195,8 +241,7 @@
       "versionUrl": "https://ftp.postgresql.org/pub/pgadmin/pgadmin4/",
       "versionRegex": "v([0-9]+\\.[0-9]+)/",
       "pickMax": true,
-      "downloadUrl": "https://ftp.postgresql.org/pub/pgadmin/pgadmin4/v${version}/windows/pgadmin4-${version}-x64.exe",
-      "assetName": "pgadmin4-${version}-x64.exe"
+      "note": "Detect-only. Download URL template (if re-enabled): https://ftp.postgresql.org/pub/pgadmin/pgadmin4/v${version}/windows/pgadmin4-${version}-x64.exe"
     },
     {
       "id": "putty",
@@ -205,14 +250,14 @@
       "source": "scrape",
       "versionUrl": "https://the.earth.li/~sgtatham/putty/latest/w64/",
       "versionRegex": "putty-64bit-([0-9.]+)-installer\\.msi",
-      "downloadUrl": "https://the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-${version}-installer.msi",
-      "assetName": "putty-64bit-${version}-installer.msi"
+      "note": "Detect-only. Download URL template (if re-enabled): https://the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-${version}-installer.msi"
     },
     {
       "id": "pyscripter",
       "name": "PyScripter",
       "enabled": true,
       "source": "sourceforge",
+      "nexusApp": "pyscripter",
       "project": "pyscripter"
     },
     {
@@ -220,6 +265,7 @@
       "name": "SSM Agent",
       "enabled": true,
       "source": "direct",
+      "nexusApp": "aws-ssm-agent",
       "url": "https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/windows_amd64/AmazonSSMAgentSetup.exe",
       "assetName": "AmazonSSMAgentSetup.exe"
     },
@@ -228,6 +274,7 @@
       "name": "WinSCP",
       "enabled": true,
       "source": "sourceforge",
+      "nexusApp": "winscp",
       "project": "winscp"
     }
   ]

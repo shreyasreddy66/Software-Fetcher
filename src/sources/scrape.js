@@ -36,9 +36,7 @@ async function resolveLatest(entry) {
   if (!entry.versionRegex) {
     throw new Error(`scrape source for "${entry.id}" requires "versionRegex".`);
   }
-  if (!entry.downloadUrl) {
-    throw new Error(`scrape source for "${entry.id}" requires a "downloadUrl" template.`);
-  }
+  // downloadUrl is optional: when omitted, resolves the version only.
 
   const html = await http.getText(entry.versionUrl);
 
@@ -73,6 +71,10 @@ async function resolveLatest(entry) {
   version = version.trim();
   if (!version) {
     throw new Error(`scrape: matched but extracted an empty version for "${entry.id}".`);
+  }
+
+  if (!entry.downloadUrl) {
+    return { version, assetName: null, downloadUrl: null };
   }
 
   const vars = buildVersionVars(version);

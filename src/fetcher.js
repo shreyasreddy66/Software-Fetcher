@@ -9,6 +9,8 @@ const logger = require("./logger");
 const state = require("./state");
 const downloader = require("./downloader");
 const alerter = require("./alerter");
+const destinations = require("./destinations");
+const template = require("./template");
 const githubSource = require("./sources/github");
 const directSource = require("./sources/direct");
 const jsonFeedSource = require("./sources/json-feed");
@@ -79,27 +81,140 @@ function loadConfig() {
 }
 
 /**
- * Process a single software entry: resolve latest stable, compare with tracked
- * version (or content fingerprint), download if new, and alert.
+ * Determine how an entry is handled:
+ *   "detect"   -> version-only detection, no download
+ *   "download" -> download + deliver to destinations
+ *
+ * Rules:
+ *   - source "manual"            -> always detect (never downloadable)
+ *   - source "scrape"            -> detect-only (per requirement)
+ *   - explicit entry.mode        -> honored ("detect" | "download")
+ *   - everything else            -> download
  */
-async function processEntry(entry, config, currentState) {
-  // Tier 3 / manual entries: nothing to fetch automatically. Just note them.
-  if (entry.source === "manual") {
-    logger.info(
-      `${entry.name}: manual acquisition required — ${entry.note || "see vendor."} Skipping.`
-    );
+function resolveMode(entry) {
+  if (entry.mode === "detect" || entry.mode === "download") return entry.mode;
+  if (entry.source === "manual") return "detect";
+  if (entry.source === "scrape") return "detect";
+  return "download";
+}
+
+/**
+ * Version-only detection (no download). Used for manual entries and for
+ * detect-only sources (e.g. scrape). Resolves just the latest version, tracks
+ * it, and records an "update available" item in the run report when it changes.
+ *
+ * For a manual entry, the version source can come from `entry.versionCheck`
+ * (a nested source spec). For a normal source in detect mode, the entry's own
+ * source fields are used directly.
+ */
+async function detectVersion(entry, currentState, report) {
+  const nowIso = new Date().toISOString();
+  const isManual = entry.source === "manual";
+
+  // Figure out which resolver + fields to use.
+  let sourceName;
+  let resolverEntry;
+  if (isManual) {
+    if (!entry.versionCheck) {
+      logger.info(
+        `${entry.name}: manual — ${entry.note || "see vendor."} (no version check configured)`
+      );
+      state.update(currentState, entry.id, {
+        lastCheckedAt: nowIso,
+        manual: true,
+        note: entry.note || null,
+      });
+      state.save(currentState);
+      return;
+    }
+    sourceName = entry.versionCheck.source;
+    resolverEntry = Object.assign({ id: entry.id }, entry.versionCheck);
+  } else {
+    sourceName = entry.source;
+    resolverEntry = entry;
+  }
+
+  const source = SOURCES[sourceName];
+  if (!source) {
+    const msg = `${entry.name}: unknown detection source "${sourceName}". Skipping.`;
+    logger.error(msg);
+    report.errors.push(msg);
+    return;
+  }
+
+  logger.info(`Checking ${entry.name} version (detect-only)...`);
+
+  let resolved;
+  try {
+    resolved = await source.resolveLatest(resolverEntry);
+  } catch (err) {
+    const msg = `Version check failed for ${entry.name}: ${err.message}`;
+    logger.error(msg);
+    report.errors.push(msg);
     state.update(currentState, entry.id, {
-      lastCheckedAt: new Date().toISOString(),
-      manual: true,
+      lastCheckedAt: nowIso,
+      manual: isManual,
       note: entry.note || null,
     });
     state.save(currentState);
     return;
   }
 
+  const previous = state.get(currentState, entry.id) || {};
+  const previousDetected = previous.detectedVersion || null;
+  const latestVersion = resolved.version;
+  const changed = previousDetected !== latestVersion;
+
+  state.update(currentState, entry.id, {
+    lastCheckedAt: nowIso,
+    manual: isManual,
+    detectOnly: !isManual,
+    note: entry.note || null,
+    detectedVersion: latestVersion,
+    detectedAt: changed ? nowIso : previous.detectedAt || nowIso,
+  });
+  state.save(currentState);
+
+  const acknowledged = previous.acknowledgedVersion || null;
+  logger.info(
+    `${entry.name}: latest available = ${latestVersion} | last detected = ${previousDetected || "none"}` +
+      (acknowledged ? ` | acknowledged = ${acknowledged}` : "")
+  );
+
+  if (changed && latestVersion !== acknowledged) {
+    report.available.push({
+      name: entry.name,
+      version: latestVersion,
+      previousVersion: previousDetected,
+      note: entry.note || (isManual ? "Manual install required." : "Download/install manually."),
+    });
+    alerter.alertVersionAvailable({
+      name: entry.name,
+      version: latestVersion,
+      previousVersion: previousDetected,
+      note: entry.note,
+    });
+  }
+}
+
+/**
+ * Process a single software entry, routing by mode (detect vs download).
+ */
+async function processEntry(entry, config, currentState, report) {
+  const mode = resolveMode(entry);
+
+  // Detect-only: manual entries and detect sources (e.g. scrape).
+  if (mode === "detect") {
+    await detectVersion(entry, currentState, report);
+    return;
+  }
+
+  // Download mode.
   const source = SOURCES[entry.source];
   if (!source) {
-    logger.error(`Unknown source "${entry.source}" for ${entry.id}. Skipping.`);
+    const msg = `Unknown source "${entry.source}" for ${entry.id}. Skipping.`;
+    logger.error(msg);
+    report.errors.push(msg);
     return;
   }
 
@@ -109,7 +224,9 @@ async function processEntry(entry, config, currentState) {
   try {
     latest = await source.resolveLatest(entry);
   } catch (err) {
-    logger.error(`Failed to resolve latest for ${entry.name}: ${err.message}`);
+    const msg = `Failed to resolve latest for ${entry.name}: ${err.message}`;
+    logger.error(msg);
+    report.errors.push(msg);
     return;
   }
 
@@ -126,7 +243,6 @@ async function processEntry(entry, config, currentState) {
       ` | last fetched = ${previousVersion || "none"}`
   );
 
-  // Record the check + latest known version regardless of download outcome.
   state.update(currentState, entry.id, {
     lastCheckedAt: nowIso,
     latestVersion: latest.version,
@@ -135,56 +251,96 @@ async function processEntry(entry, config, currentState) {
     latestFingerprint: latest.fingerprint || null,
   });
 
-  // Decide whether this is new. For content-hash sources, compare the server
-  // fingerprint; for versioned sources, compare the version string.
   let isNew;
   if (useFingerprint) {
-    const alreadyHave = previous && previous.filePath && fs.existsSync(previous.filePath);
-    isNew = !alreadyHave || previousFingerprint !== latest.fingerprint;
+    const haveState = previous && previous.fetchedVersion;
+    isNew = !haveState || previousFingerprint !== latest.fingerprint;
   } else {
     isNew = previousVersion !== latest.version;
   }
 
   if (!isNew) {
     logger.info(`${entry.name} is already up to date (${latest.version}). No download needed.`);
+    report.upToDate.push({ name: entry.name, version: latest.version });
     state.save(currentState);
     return;
   }
 
-  // New version -> download into the configured download directory.
+  // New version -> stage the download once, then ship to all destinations.
   logger.info(`New version detected for ${entry.name}: ${latest.version}. Downloading...`);
 
-  let result;
+  let staged;
   try {
-    result = await downloader.fetchAsset(config.downloadDir, latest.assetName, latest.downloadUrl);
+    staged = await downloader.stageAsset(latest.assetName, latest.downloadUrl);
   } catch (err) {
-    logger.error(`Download failed for ${entry.name} ${latest.version}: ${err.message}`);
+    const msg = `Download failed for ${entry.name} ${latest.version}: ${err.message}`;
+    logger.error(msg);
+    report.errors.push(msg);
     state.save(currentState);
     return;
   }
 
-  const sizeMb = (result.bytes / (1024 * 1024)).toFixed(2);
-  if (result.skipped) {
-    logger.info(`File already present (${result.filePath}, ${sizeMb} MB); recording version.`);
-  } else {
-    logger.success(`Downloaded ${entry.name} ${latest.version} (${sizeMb} MB) to ${result.filePath}`);
+  const sizeMb = (staged.bytes / (1024 * 1024)).toFixed(2);
+  logger.success(`Downloaded ${entry.name} ${latest.version} (${sizeMb} MB). Delivering...`);
+
+  // Always append the version to the delivered filename. The helper is a no-op
+  // when the filename already contains the version (e.g. Firefox-Setup-156.0.exe),
+  // so this only adds a suffix to version-less installers like
+  // AmazonSSMAgentSetup.exe. Override the separator per entry with
+  // "versionSeparator" (default "_").
+  const deliveredName = template.appendVersion(
+    latest.assetName,
+    latest.version,
+    entry.versionSeparator || "_"
+  );
+
+  const artifact = {
+    app: entry.id,
+    nexusApp: entry.nexusApp || entry.id,
+    version: latest.version,
+    assetName: deliveredName,
+    stagedPath: staged.stagedPath,
+  };
+
+  let deliveries = [];
+  try {
+    deliveries = await destinations.deliverAll(config, artifact);
+  } finally {
+    downloader.cleanupStaged(staged.stagedPath);
   }
 
-  state.update(currentState, entry.id, {
-    fetchedVersion: latest.version,
-    fetchedAt: nowIso,
-    assetName: latest.assetName,
-    filePath: result.filePath,
-    fingerprint: latest.fingerprint || null,
-  });
-  state.save(currentState);
+  const anyOk = deliveries.some((d) => d.ok);
+  deliveries.filter((d) => !d.ok).forEach((d) =>
+    report.errors.push(`${entry.name}: delivery to ${d.type} failed — ${d.error}`)
+  );
 
-  alerter.alertNewVersion({
-    name: entry.name,
-    version: latest.version,
-    previousVersion,
-    filePath: result.filePath,
-  });
+  // Only record the version as fetched if at least one destination succeeded,
+  // so a failed delivery is retried next run.
+  if (anyOk) {
+    state.update(currentState, entry.id, {
+      fetchedVersion: latest.version,
+      fetchedAt: nowIso,
+      assetName: deliveredName,
+      fingerprint: latest.fingerprint || null,
+      deliveries: deliveries.filter((d) => d.ok).map((d) => ({ type: d.type, location: d.location })),
+    });
+    report.downloaded.push({
+      name: entry.name,
+      version: latest.version,
+      previousVersion,
+      deliveries,
+    });
+    alerter.alertNewVersion({
+      name: entry.name,
+      version: latest.version,
+      previousVersion,
+      filePath: (deliveries.find((d) => d.ok) || {}).location || "(delivered)",
+    });
+  } else {
+    logger.error(`${entry.name}: all destinations failed; will retry next run.`);
+  }
+
+  state.save(currentState);
 }
 
 /**
@@ -195,16 +351,46 @@ async function runOnce() {
   const config = loadConfig();
   const currentState = state.load();
 
-  const entries = (config.software || []).filter((e) => e.enabled !== false);
+  const report = {
+    startedAt: new Date().toISOString(),
+    destinations: destinations.describe(config),
+    downloaded: [], // { name, version, deliveries: [{type, ok, location, link, error}] }
+    available: [], // detect-only/manual: { name, version, previousVersion, note }
+    upToDate: [], // { name, version }
+    errors: [], // strings
+  };
+
+  // Process every entry EXCEPT explicitly disabled non-manual download entries.
+  // Manual entries and detect-only entries are always processed (they don't
+  // download), so `enabled:false` on them still allows version detection.
+  const entries = (config.software || []).filter((e) => {
+    const mode = resolveMode(e);
+    if (mode === "detect") return true; // manual + scrape/detect: always check
+    return e.enabled !== false; // download entries respect enabled flag
+  });
+
   if (entries.length === 0) {
-    logger.warn("No enabled software entries in config.");
+    logger.warn("No software entries to process in config.");
   }
 
   for (const entry of entries) {
-    await processEntry(entry, config, currentState);
+    try {
+      await processEntry(entry, config, currentState, report);
+    } catch (err) {
+      const msg = `Unexpected error processing ${entry.name}: ${err.message}`;
+      logger.error(msg);
+      report.errors.push(msg);
+    }
   }
 
+  logger.info(
+    `Cycle summary: ${report.downloaded.length} downloaded, ` +
+      `${report.available.length} update(s) available (manual), ` +
+      `${report.upToDate.length} up-to-date, ${report.errors.length} error(s).`
+  );
+
   logger.info("=== Software fetch cycle finished ===");
+  return report;
 }
 
 /**
@@ -215,15 +401,27 @@ function printStatus() {
   const currentState = state.load();
 
   console.log("\nSoftware Fetcher — Status");
-  console.log("Download directory: " + config.downloadDir);
+  console.log("Destinations: " + (destinations.describe(config) || "folder"));
   console.log("-".repeat(70));
 
   for (const entry of config.software || []) {
     const s = state.get(currentState, entry.id) || {};
+    const mode = resolveMode(entry);
 
-    if (entry.source === "manual") {
-      console.log(`\n${entry.name} [${entry.id}]  (MANUAL / not auto-fetched)`);
-      console.log(`  Reason            : ${entry.note || "requires manual acquisition"}`);
+    // Detect-only entries (manual OR detect-mode sources like scrape).
+    if (mode === "detect") {
+      const kind = entry.source === "manual" ? "MANUAL / not auto-fetched" : "DETECT-ONLY";
+      console.log(`\n${entry.name} [${entry.id}]  (${kind})`);
+      console.log(`  Source            : ${entry.source}`);
+      if (entry.note) console.log(`  Note              : ${entry.note}`);
+      console.log(`  Latest available  : ${s.detectedVersion || "unknown"}`);
+      console.log(`  Last checked at   : ${s.lastCheckedAt || "-"}`);
+      if (s.acknowledgedVersion) {
+        console.log(`  Acknowledged ver. : ${s.acknowledgedVersion}`);
+      }
+      if (s.detectedVersion && s.detectedVersion !== s.acknowledgedVersion) {
+        console.log(`  >> UPDATE AVAILABLE: ${s.detectedVersion} (install manually)`);
+      }
       continue;
     }
 
@@ -234,7 +432,11 @@ function printStatus() {
     console.log(`  Last fetched at   : ${s.fetchedAt || "-"}`);
     console.log(`  Latest known ver. : ${s.latestVersion || "unknown"}`);
     console.log(`  Last checked at   : ${s.lastCheckedAt || "-"}`);
-    console.log(`  Saved file        : ${s.filePath || "-"}`);
+    if (s.deliveries && s.deliveries.length) {
+      s.deliveries.forEach((d) =>
+        console.log(`  Delivered to      : [${d.type}] ${d.location}`)
+      );
+    }
     if (s.fetchedVersion && s.latestVersion && s.fetchedVersion !== s.latestVersion) {
       console.log(`  >> UPDATE AVAILABLE: ${s.fetchedVersion} -> ${s.latestVersion}`);
     }

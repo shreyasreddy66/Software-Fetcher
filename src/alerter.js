@@ -35,4 +35,29 @@ function alertNewVersion({ name, version, previousVersion, filePath }) {
   }
 }
 
-module.exports = { alertNewVersion };
+/**
+ * Raise an alert when a NEW version of a non-downloadable ("manual") product
+ * is detected. No file is fetched — this is an "update available" heads-up so
+ * the user can go grab it themselves.
+ */
+function alertVersionAvailable({ name, version, previousVersion, note }) {
+  const prev = previousVersion ? `was ${previousVersion}` : "first detection";
+  const message = `${name} ${version} available (${prev}). Manual install required.`;
+
+  logger.success(`ALERT (update available): ${message}`);
+
+  if (notifier) {
+    try {
+      notifier.notify({
+        title: `Update available: ${name} ${version}`,
+        message: `${prev}. ${note ? note : "Download/install manually."}`,
+        sound: true,
+        wait: false,
+      });
+    } catch (err) {
+      logger.warn(`Desktop notification failed: ${err.message}`);
+    }
+  }
+}
+
+module.exports = { alertNewVersion, alertVersionAvailable };
