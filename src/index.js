@@ -1,5 +1,9 @@
 "use strict";
 
+// Load .env before anything reads process.env. Real env vars still win.
+// This is how the daily Scheduled Task picks up SMTP/Nexus settings.
+require("./env").loadEnv();
+
 const logger = require("./logger");
 const fetcher = require("./fetcher");
 const emailer = require("./emailer");
@@ -19,6 +23,11 @@ function parseArgs(argv) {
     status: args.includes("--status"),
     testEmail: args.includes("--test-email"),
     local: args.includes("--local"),
+    serve: args.includes("--serve"),
+    port: (() => {
+      const i = args.indexOf("--port");
+      return i !== -1 && args[i + 1] ? parseInt(args[i + 1], 10) : null;
+    })(),
   };
 }
 
@@ -51,6 +60,13 @@ async function main() {
     const config = fetcher.loadConfig();
     const result = await emailer.sendTestEmail(config);
     process.exit(result.sent ? 0 : 1);
+  }
+
+  // Web dashboard: start an HTTP server and keep running.
+  if (opts.serve) {
+    const server = require("./server");
+    server.serve(opts.port || 8787);
+    return; // keep the event loop alive
   }
 
   // Status report only.

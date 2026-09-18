@@ -103,7 +103,8 @@
       "name": "FileZilla",
       "enabled": false,
       "source": "manual",
-      "note": "filezilla-project.org returns HTTP 403 to automated requests (bot protection), so neither download nor version detection works without spoofing a browser. Check manually."
+      "infoUrl": "https://filezilla-project.org/download.php?platform=win64",
+      "note": "filezilla-project.org returns HTTP 403 to automated requests (bot protection), so the version can't be auto-detected. Use the download link to get it manually."
     },
     {
       "id": "gimp",

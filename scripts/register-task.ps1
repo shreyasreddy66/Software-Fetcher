@@ -2,6 +2,12 @@
 # This is the true "cron job" equivalent on Windows: it fires daily even when
 # no daemon process is running.
 #
+# The task runs `node src/index.js --once` in the project directory. Email and
+# Nexus settings are read from the project's .env file (loaded automatically at
+# startup), so the task sends the run-summary email without any environment
+# variables being exported in a shell. Copy .env.example to .env and fill it in
+# before (or after) registering the task.
+#
 # Usage (run in PowerShell):
 #   .\scripts\register-task.ps1                # default 9:00 AM daily
 #   .\scripts\register-task.ps1 -Time "07:30"  # custom time
@@ -54,3 +60,15 @@ Write-Host ""
 Write-Host "Registered scheduled task '$TaskName' to run daily at $Time."
 Write-Host "You can view/edit it in Task Scheduler, or run it now with:"
 Write-Host "  Start-ScheduledTask -TaskName $TaskName"
+
+# Nudge about email configuration so the daily run actually emails.
+$envFile = Join-Path $projectDir ".env"
+if (Test-Path $envFile) {
+    Write-Host ""
+    Write-Host "Found .env - the task will use its SMTP/Nexus settings automatically."
+} else {
+    Write-Host ""
+    Write-Host "NOTE: no .env file found. To have the daily run EMAIL its summary,"
+    Write-Host "copy .env.example to .env and fill in the SMTP settings:"
+    Write-Host "  Copy-Item .env.example .env"
+}

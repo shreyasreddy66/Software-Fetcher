@@ -41,6 +41,7 @@ CRON/                         <- application code (this project)
     logger.js                 <- console + file logging (logs/fetcher.log)
     alerter.js                <- desktop notification + log alert
     emailer.js                <- SMTP run-summary email (nodemailer)
+    server.js                 <- read-only web dashboard (--serve)
     http.js                   <- shared HTTPS helpers (getText/getJson/headInfo)
     template.js               <- ${version} template substitution + transforms
     sources/                  <- where to find the latest version
@@ -92,6 +93,23 @@ Show status (last fetched vs latest known, per software):
 npm run status
 # or: node src/index.js --status
 ```
+
+Open the web dashboard (a read-only view of all software, versions, and links):
+
+```powershell
+npm run ui
+# or: node src/index.js --serve  (optionally: --port 9000)
+```
+
+Then browse to `http://127.0.0.1:8787`. The dashboard has three sections —
+auto-downloaded software (with last download time + version), detect-only
+software (with download links + last detected time), and manual / can't
+auto-download software. It reads live from `config/software.json` and
+`state/versions.json`.
+
+A **Run check now** button triggers a fetch cycle on demand (the same work the
+daily task does); it disables while running, shows the result, and reloads. Only
+one run happens at a time. A JSON view is at `/api/status`.
 
 Run as a long-lived daemon that self-schedules daily (keeps a process alive):
 
