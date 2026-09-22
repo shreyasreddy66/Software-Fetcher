@@ -8,9 +8,9 @@
 # variables being exported in a shell. Copy .env.example to .env and fill it in
 # before (or after) registering the task.
 #
-# Usage (run in PowerShell):
-#   .\scripts\register-task.ps1                # default 9:00 AM daily
-#   .\scripts\register-task.ps1 -Time "07:30"  # custom time
+# Usage (run in PowerShell, from anywhere — the script self-locates):
+#   .\packages\fetcher\scripts\register-task.ps1                # default 9:00 AM daily
+#   .\packages\fetcher\scripts\register-task.ps1 -Time "07:30"  # custom time
 #
 # To remove the task later:
 #   Unregister-ScheduledTask -TaskName "SoftwareFetcherDaily" -Confirm:$false

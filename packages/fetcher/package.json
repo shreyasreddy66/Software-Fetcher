@@ -1,0 +1,38 @@
+{
+  "name": "@software-fetcher/fetcher",
+  "version": "1.0.0",
+  "description": "Node.js backend that detects and fetches the latest stable releases of configurable software, tracks versions, and alerts on new downloads.",
+  "main": "src/index.js",
+  "type": "commonjs",
+  "private": true,
+  "scripts": {
+    "start": "node src/index.js --daemon",
+    "check": "node src/index.js --once",
+    "daemon": "node src/index.js --daemon",
+    "status": "node src/index.js --status",
+    "ui": "node src/index.js --serve",
+    "mailbox": "node scripts/local-mailbox.js",
+    "test-email:local": "node src/index.js --test-email --local",
+    "check:local": "node src/index.js --once --local"
+  },
+  "keywords": [
+    "software",
+    "updater",
+    "fetcher",
+    "cron",
+    "notepad++"
+  ],
+  "author": "",
+  "license": "MIT",
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "node-cron": "^3.0.3",
+    "node-notifier": "^10.0.1",
+    "nodemailer": "^10.0.10"
+  },
+  "devDependencies": {
+    "smtp-server": "^3.19.13"
+  }
+}

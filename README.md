@@ -30,36 +30,57 @@ Each entry runs in one of two **modes**:
 
 ## Layout
 
+This repo is an **npm workspaces monorepo** with two packages: `packages/fetcher`
+(the backend that fetches software and exposes a JSON API) and `packages/frontend`
+(the React + Calcite web UI). The root is a private package that holds no code of
+its own. Run every command from the repo root (see [Usage](#usage)) — the root
+scripts delegate to the packages.
+
 ```
-CRON/                         <- application code (this project)
-  config/software.json        <- what to fetch, where to save, schedule
-  src/
-    index.js                  <- entry point / CLI
-    fetcher.js                <- orchestration (check -> fetch -> track -> alert)
-    downloader.js             <- HTTPS download with redirect handling
-    state.js                  <- persisted version tracking
-    logger.js                 <- console + file logging (logs/fetcher.log)
-    alerter.js                <- desktop notification + log alert
-    emailer.js                <- SMTP run-summary email (nodemailer)
-    server.js                 <- read-only web dashboard (--serve)
-    http.js                   <- shared HTTPS helpers (getText/getJson/headInfo)
-    template.js               <- ${version} template substitution + transforms
-    sources/                  <- where to find the latest version
-      github.js               <- GitHub Releases "latest stable" resolver
-      direct.js               <- stable/unversioned URL + change detection
-      json-feed.js            <- version from a JSON API + templated URL
-      scrape.js               <- version from an HTML page + templated URL
-      sourceforge.js          <- SourceForge best_release.json resolver
-      esri-patches.js         <- Esri patch feed (detect new ArcGIS patches)
-    destinations/             <- where downloaded installers are delivered
-      index.js                <- dispatcher (ships one file to all destinations)
-      folder.js               <- copy to a local/UNC folder
-      nexus.js                <- upload to a Nexus raw repository (HTTP PUT)
-  scripts/register-task.ps1   <- registers the daily Windows Scheduled Task
-  scripts/local-mailbox.js    <- local SMTP catcher for previewing emails
-  logs/                        <- runtime logs (fetcher.log, last-report.txt)
-  state/versions.json          <- tracked versions (created on first run)
-  state/staging/               <- transient download staging (auto-cleaned)
+CRON/                            <- monorepo root (private, npm workspaces)
+  package.json                   <- workspaces: ["packages/fetcher", "packages/frontend"] + scripts
+  packages/
+    fetcher/                     <- the backend package (@software-fetcher/fetcher)
+      package.json               <- app deps + scripts (node src/index.js ...)
+      config/software.json       <- what to fetch, where to save, schedule
+      src/
+        index.js               <- entry point / CLI
+        fetcher.js             <- orchestration (check -> fetch -> track -> alert)
+        downloader.js          <- HTTPS download with redirect handling
+        state.js               <- persisted version tracking
+        logger.js              <- console + file logging (logs/fetcher.log)
+        alerter.js             <- desktop notification + log alert
+        emailer.js             <- SMTP run-summary email (nodemailer)
+        server.js              <- JSON API server for the UI (--serve, port 8787)
+        http.js                <- shared HTTPS helpers (getText/getJson/headInfo)
+        template.js            <- ${version} template substitution + transforms
+        sources/               <- where to find the latest version
+          github.js            <- GitHub Releases "latest stable" resolver
+          direct.js            <- stable/unversioned URL + change detection
+          json-feed.js         <- version from a JSON API + templated URL
+          scrape.js            <- version from an HTML page + templated URL
+          sourceforge.js       <- SourceForge best_release.json resolver
+          esri-patches.js      <- Esri patch feed (detect new ArcGIS patches)
+        destinations/          <- where downloaded installers are delivered
+          index.js             <- dispatcher (ships one file to all destinations)
+          folder.js            <- copy to a local/UNC folder
+          nexus.js             <- upload to a Nexus raw repository (HTTP PUT)
+      scripts/register-task.ps1 <- registers the daily Windows Scheduled Task
+      scripts/local-mailbox.js  <- local SMTP catcher for previewing emails
+      logs/                    <- runtime logs (fetcher.log, last-report.txt)
+      state/versions.json      <- tracked versions (created on first run)
+      state/staging/           <- transient download staging (auto-cleaned)
+      .env                     <- SMTP/Nexus/DOWNLOAD_DIR settings (gitignored)
+    frontend/                    <- the web UI package (@software-fetcher/frontend)
+      package.json               <- React + Vite + Calcite deps and scripts
+      vite.config.js             <- dev server (5173) + /api proxy to the backend (8787)
+      index.html                 <- HTML entry
+      src/
+        main.jsx               <- bootstraps React + Calcite components
+        App.jsx                <- dashboard shell, pages, and run-check flow
+        styles.css             <- theme (teal palette, Figtree font, light/dark)
+        api/client.js          <- fetch client for /api/status, /api/run, /api/run-status
+        navigation.js          <- sidebar nav + page metadata
 ```
 
 Downloaded installers are delivered to whatever is listed in the
@@ -77,7 +98,14 @@ cd path\to\CRON
 npm install
 ```
 
-No path configuration is required to get started.
+This installs both workspaces. If your npm blocks install scripts, approve the
+one the UI's bundler needs (once) so `npm run build:ui` / `npm run dev` work:
+
+```powershell
+npm approve-scripts esbuild
+```
+
+No other path configuration is required to get started.
 
 ## Usage
 
@@ -85,43 +113,54 @@ Run a single check now (this is what the daily job runs):
 
 ```powershell
 npm run check
-# or: node src/index.js --once
+# or, inside the package: node packages/fetcher/src/index.js --once
 ```
 
 Show status (last fetched vs latest known, per software):
 
 ```powershell
 npm run status
-# or: node src/index.js --status
+# or: node packages/fetcher/src/index.js --status
 ```
 
-Open the web dashboard (a read-only view of all software, versions, and links):
+Open the web dashboard — a React + Calcite UI (in `packages/frontend`) that shows
+all software, versions, and download links, and can trigger a check on demand:
 
 ```powershell
-npm run ui
-# or: node src/index.js --serve  (optionally: --port 9000)
+npm run dev
 ```
 
-Then browse to `http://127.0.0.1:8787`. The dashboard has three sections —
-auto-downloaded software (with last download time + version), detect-only
-software (with download links + last detected time), and manual / can't
-auto-download software. It reads live from `config/software.json` and
-`state/versions.json`.
+This starts two things together (via `concurrently`): the fetcher's API server
+on `127.0.0.1:8787` and the frontend dev server on `http://localhost:5173`.
+Browse to **`http://localhost:5173`**. The dev server proxies `/api` to the API
+server, so both must be running — `npm run dev` handles that for you.
 
-Times are shown as relative ("2 days ago"), with the exact local timestamp on
-hover. For downloaded items the **Location** column prefers the Nexus delivery
-and links straight to the Nexus browse folder for that app; otherwise it shows
-the local/UNC folder path.
+The dashboard has an **Overview** plus three sections — auto-downloaded software
+(with last download time + version), detect-only software (with download links +
+last detected time), and manual / can't-auto-download software. It reads live
+from `config/software.json` and `state/versions.json` through the API. Times are
+shown as relative ("2 days ago") with the exact local timestamp on hover, and it
+supports a light/dark theme toggle.
 
 A **Run check now** button triggers a fetch cycle on demand (the same work the
-daily task does); it disables while running, shows the result, and reloads. Only
-one run happens at a time. A JSON view is at `/api/status`.
+daily task does); it disables while running, shows the result, and reloads the
+data. Only one run happens at a time.
+
+To build the UI for production and preview the static bundle:
+
+```powershell
+npm run build:ui
+npm run preview --workspace @software-fetcher/frontend
+```
+
+The API server alone (no frontend) is still available with `npm run ui`, which
+serves the JSON at `http://127.0.0.1:8787/api/status` — useful for scripting.
 
 Run as a long-lived daemon that self-schedules daily (keeps a process alive):
 
 ```powershell
 npm run daemon
-# or: node src/index.js --daemon
+# or: node packages/fetcher/src/index.js --daemon
 ```
 
 
@@ -133,12 +172,12 @@ There are two ways to run it once a day:
 ### Option A — Windows Task Scheduler (recommended)
 
 This fires daily even when no process is running. Registers a task that runs
-`node src/index.js --once`:
+`node src/index.js --once` (the script self-locates the package root):
 
 ```powershell
 cd path\to\CRON
-.\scripts\register-task.ps1               # default 9:00 AM daily
-.\scripts\register-task.ps1 -Time "07:30" # custom time
+.\packages\fetcher\scripts\register-task.ps1               # default 9:00 AM daily
+.\packages\fetcher\scripts\register-task.ps1 -Time "07:30" # custom time
 ```
 
 Run it immediately to test:

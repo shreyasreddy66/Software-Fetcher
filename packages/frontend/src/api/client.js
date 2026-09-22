@@ -1,0 +1,61 @@
+// Same-origin HTTP contract with the Software Fetcher dashboard server (src/server.js).
+// The Vite dev server proxies /api to the fetcher on 127.0.0.1:8787.
+const DEFAULT_TIMEOUT_MS = 15000;
+
+function createRequestSignal(signal, timeoutMs) {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  return signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+}
+
+async function requestJson(path, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, ...options } = {}) {
+  const headers = new Headers(options.headers);
+  headers.set('Accept', 'application/json');
+
+  if (options.body !== undefined) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const response = await fetch(path, {
+    ...options,
+    headers,
+    credentials: 'same-origin',
+    signal: createRequestSignal(signal, timeoutMs),
+  });
+
+  if (!response.ok) {
+    const contentType = response.headers.get('content-type') ?? '';
+    let message;
+
+    if (contentType.includes('application/json')) {
+      const body = await response.json();
+      message = body.error ?? body.message;
+    } else {
+      message = await response.text();
+    }
+
+    const error = new Error(message || `${response.status} ${response.statusText}`);
+    error.status = response.status;
+    throw error;
+  }
+
+  return response.status === 204 ? null : response.json();
+}
+
+// GET the dashboard data model: { generatedAt, destinations, counts, downloaded, detect, manual }.
+export function getStatus(options) {
+  return requestJson('/api/status', options);
+}
+
+// GET whether a fetch cycle is running plus the last result:
+// { running, lastRun: { startedAt, finishedAt, ok, summary: { downloaded, available, upToDate, errors }, error } }.
+export function getRunStatus(options) {
+  return requestJson('/api/run-status', options);
+}
+
+// POST to trigger a fetch cycle. The server returns 202 when started, or 409 when one is already running.
+export function triggerRun(options) {
+  return requestJson('/api/run', {
+    ...options,
+    method: 'POST',
+  });
+}

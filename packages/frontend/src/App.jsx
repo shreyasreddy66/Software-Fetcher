@@ -1,0 +1,809 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { navigationItems, pageDetails } from './navigation.js';
+import { getRunStatus, getStatus, triggerRun } from './api/client.js';
+
+const THEME_STORAGE_KEY = 'software-fetcher-theme';
+const RUN_POLL_INTERVAL_MS = 1500;
+
+function resolveInitialTheme() {
+  if (typeof window === 'undefined') return 'light';
+  const stored = window.localStorage.getItem(THEME_STORAGE_KEY);
+  if (stored === 'light' || stored === 'dark') return stored;
+  return window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+}
+
+function formatTime(value) {
+  if (!value) return 'Never';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+  return new Intl.DateTimeFormat('en', {
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  }).format(date);
+}
+
+function formatRelativeTime(value) {
+  if (!value) return 'Never';
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return String(value);
+
+  const elapsedSeconds = (Date.now() - date.getTime()) / 1000;
+  const units = [
+    ['year', 365 * 24 * 60 * 60],
+    ['month', 30 * 24 * 60 * 60],
+    ['week', 7 * 24 * 60 * 60],
+    ['day', 24 * 60 * 60],
+    ['hour', 60 * 60],
+    ['minute', 60],
+    ['second', 1],
+  ];
+  const [unit, secondsPerUnit] =
+    units.find(([, seconds]) => Math.abs(elapsedSeconds) >= seconds) ?? units.at(-1);
+
+  return new Intl.RelativeTimeFormat('en', { numeric: 'auto' }).format(
+    -Math.round(elapsedSeconds / secondsPerUnit),
+    unit,
+  );
+}
+
+function initials(text) {
+  return (text ?? 'Software Fetcher')
+    .split(/\s+/)
+    .map((part) => part[0])
+    .join('')
+    .slice(0, 2)
+    .toUpperCase();
+}
+
+function StatusBadge({ state, label, title }) {
+  return (
+    <span className={`status status--${state}`} title={title ?? label} aria-label={title ?? label}>
+      <span className="status__dot" />
+      {label}
+    </span>
+  );
+}
+
+function EmptyState({ icon, title, description }) {
+  return (
+    <div className="empty-state">
+      <calcite-icon icon={icon} scale="l" />
+      <strong>{title}</strong>
+      <span>{description}</span>
+    </div>
+  );
+}
+
+function Stat({ label, value, tone, detail }) {
+  return (
+    <div className={`metric metric--${tone ?? 'neutral'}`}>
+      <span className="metric__label">{label}</span>
+      <strong className="metric__value">{value}</strong>
+      <span className="metric__detail">{detail}</span>
+    </div>
+  );
+}
+
+function RepoIcon({ icon }) {
+  return (
+    <span className="repo-icon">
+      <calcite-icon icon={icon} scale="s" />
+    </span>
+  );
+}
+
+function DateCell({ value }) {
+  if (!value) return <span className="quiet-note">never</span>;
+  return (
+    <span className="date-value" title={formatTime(value)}>
+      {formatRelativeTime(value)}
+    </span>
+  );
+}
+
+function LinkCell({ url, label = 'Download', icon = 'download' }) {
+  if (!url) return <span className="quiet-note">—</span>;
+  return (
+    <a className="link-cell" href={url} target="_blank" rel="noopener noreferrer">
+      <calcite-icon icon={icon} scale="s" />
+      {label}
+    </a>
+  );
+}
+
+function Downloaded({ rows }) {
+  if (!rows.length) {
+    return (
+      <EmptyState
+        icon="download-to"
+        title="No auto-downloaded software"
+        description="Entries using github, direct, json-feed, or sourceforge sources appear here."
+      />
+    );
+  }
+
+  return (
+    <section className="surface">
+      <div className="section-heading">
+        <div>
+          <span className="eyebrow">Fetched installers</span>
+          <h2>Auto-downloaded software</h2>
+        </div>
+        <span className="quiet-note">{rows.length} tracked</span>
+      </div>
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Software</th>
+              <th>Downloaded version</th>
+              <th>Last downloaded</th>
+              <th>Last checked</th>
+              <th>Location</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((item) => (
+              <tr key={item.id} className={item.updateAvailable ? 'row--warning' : undefined}>
+                <td>
+                  <div className="repo-name">
+                    <RepoIcon icon="download-to" />
+                    <div>
+                      <strong>{item.name}</strong>
+                      <small>{item.source}</small>
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <span className="mono">{item.fetchedVersion ?? '—'}</span>
+                  {item.updateAvailable && (
+                    <div className="cell-detail">
+                      <StatusBadge
+                        state="update"
+                        label={`update: ${item.latestVersion}`}
+                        title={`A newer version (${item.latestVersion}) is available`}
+                      />
+                    </div>
+                  )}
+                </td>
+                <td>
+                  <DateCell value={item.fetchedAt} />
+                </td>
+                <td>
+                  <DateCell value={item.lastCheckedAt} />
+                </td>
+                <td>
+                  {item.locationType === 'nexus' && item.locationLink ? (
+                    <LinkCell url={item.locationLink} label="Nexus" icon="launch" />
+                  ) : item.location ? (
+                    <span className="cell-detail" title={item.location}>
+                      {item.location}
+                    </span>
+                  ) : (
+                    <span className="quiet-note">—</span>
+                  )}
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Detect({ rows }) {
+  if (!rows.length) {
+    return (
+      <EmptyState
+        icon="search"
+        title="No detect-only software"
+        description="Scrape sources and detect-mode entries report new versions here without downloading."
+      />
+    );
+  }
+
+  return (
+    <section className="surface">
+      <div className="section-heading">
+        <div>
+          <span className="eyebrow">Reported, not downloaded</span>
+          <h2>Detect-only software</h2>
+        </div>
+        <span className="quiet-note">{rows.length} tracked</span>
+      </div>
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Software</th>
+              <th>Latest detected</th>
+              <th>Last detected</th>
+              <th>Last checked</th>
+              <th>Download</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((item) => (
+              <tr key={item.id}>
+                <td>
+                  <div className="repo-name">
+                    <RepoIcon icon="search" />
+                    <div>
+                      <strong>{item.name}</strong>
+                      <small>{item.source}</small>
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <span className="mono">{item.detectedVersion ?? 'unknown'}</span>
+                  {item.note && <div className="cell-detail">{item.note}</div>}
+                </td>
+                <td>
+                  <DateCell value={item.detectedAt} />
+                </td>
+                <td>
+                  <DateCell value={item.lastCheckedAt} />
+                </td>
+                <td>
+                  <LinkCell url={item.link} />
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Manual({ rows }) {
+  if (!rows.length) {
+    return (
+      <EmptyState
+        icon="lock"
+        title="No manual software"
+        description="Licensed or bot-blocked installers with source: manual appear here."
+      />
+    );
+  }
+
+  return (
+    <section className="surface">
+      <div className="section-heading">
+        <div>
+          <span className="eyebrow">Can't auto-download</span>
+          <h2>Manual software</h2>
+        </div>
+        <span className="quiet-note">{rows.length} tracked</span>
+      </div>
+      <div className="table-wrap">
+        <table className="data-table">
+          <thead>
+            <tr>
+              <th>Software</th>
+              <th>Latest detected</th>
+              <th>Last detected</th>
+              <th>Where to get it</th>
+              <th>Why manual</th>
+            </tr>
+          </thead>
+          <tbody>
+            {rows.map((item) => (
+              <tr key={item.id}>
+                <td>
+                  <div className="repo-name">
+                    <RepoIcon icon="lock" />
+                    <div>
+                      <strong>{item.name}</strong>
+                      {item.detectable ? (
+                        <small>
+                          <span className="ready-label">
+                            <calcite-icon icon="check-circle" scale="s" />
+                            detected
+                          </span>
+                        </small>
+                      ) : (
+                        <small>no version feed</small>
+                      )}
+                    </div>
+                  </div>
+                </td>
+                <td>
+                  <span className="mono">{item.detectedVersion ?? 'unknown'}</span>
+                </td>
+                <td>
+                  <DateCell value={item.detectedAt} />
+                </td>
+                <td>
+                  <LinkCell url={item.link} label="Get it" icon="launch" />
+                </td>
+                <td className="cell-detail">{item.note ?? '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </section>
+  );
+}
+
+function Overview({ model, onRunCheck, run, setPage }) {
+  const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0 };
+  const downloaded = model?.downloaded ?? [];
+  const detect = model?.detect ?? [];
+  const manual = model?.manual ?? [];
+
+  const total = counts.downloaded + counts.detect + counts.manual;
+  const updatesAvailable =
+    downloaded.filter((item) => item.updateAvailable).length +
+    detect.length +
+    manual.filter((item) => item.detectable).length;
+  const attention = downloaded.filter((item) => item.updateAvailable);
+
+  return (
+    <>
+      <section className="metrics" aria-label="Software summary">
+        <Stat label="Tracked software" value={total} detail={`${model?.destinations ?? 'folder'}`} />
+        <Stat
+          label="Auto-downloaded"
+          value={counts.downloaded}
+          tone="success"
+          detail={`${downloaded.filter((item) => item.updateAvailable).length} with newer versions`}
+        />
+        <Stat
+          label="Updates available"
+          value={updatesAvailable}
+          tone="warning"
+          detail="Detect-only + manual + newer downloads"
+        />
+        <Stat
+          label="Manual / detect-only"
+          value={counts.detect + counts.manual}
+          tone="brand"
+          detail={`${counts.detect} detect-only / ${counts.manual} manual`}
+        />
+      </section>
+
+      <section className="surface">
+        <div className="section-heading">
+          <div>
+            <span className="eyebrow">Attention required</span>
+            <h2>Downloads with a newer version</h2>
+          </div>
+          <button className="text-button" onClick={() => setPage('downloaded')}>
+            View all downloads <calcite-icon icon="arrow-right" scale="s" />
+          </button>
+        </div>
+        {attention.length ? (
+          <div className="table-wrap">
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Software</th>
+                  <th>Downloaded</th>
+                  <th>Available</th>
+                  <th>Last checked</th>
+                </tr>
+              </thead>
+              <tbody>
+                {attention.map((item) => (
+                  <tr key={item.id} className="row--warning">
+                    <td>
+                      <div className="repo-name">
+                        <RepoIcon icon="download-to" />
+                        <div>
+                          <strong>{item.name}</strong>
+                          <small>{item.source}</small>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <span className="mono">{item.fetchedVersion ?? '—'}</span>
+                    </td>
+                    <td>
+                      <StatusBadge state="update" label={item.latestVersion} />
+                    </td>
+                    <td>
+                      <DateCell value={item.lastCheckedAt} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <div className="surface--compact">
+            <span className="ready-label">
+              <calcite-icon icon="check-circle" />
+              Every auto-downloaded app is on its latest fetched version.
+            </span>
+          </div>
+        )}
+      </section>
+
+      <section className="activity-grid">
+        <div className="surface surface--compact">
+          <div className="section-heading">
+            <div>
+              <span className="eyebrow">Monitor</span>
+              <h2>Fetch cycle</h2>
+            </div>
+            <calcite-button
+              appearance="outline"
+              icon-start="play"
+              scale="s"
+              loading={run.running || undefined}
+              disabled={run.running || undefined}
+              onClick={onRunCheck}
+            >
+              Run check now
+            </calcite-button>
+          </div>
+          <dl className="detail-list">
+            <div>
+              <dt>Status</dt>
+              <dd>{run.running ? 'Check in progress…' : 'Idle'}</dd>
+            </div>
+            <div>
+              <dt>Last completed</dt>
+              <dd>{run.lastRun?.finishedAt ? formatTime(run.lastRun.finishedAt) : 'Not run this session'}</dd>
+            </div>
+            <div>
+              <dt>Last result</dt>
+              <dd>
+                {run.lastRun?.ok && run.lastRun.summary
+                  ? `${run.lastRun.summary.downloaded} downloaded · ${run.lastRun.summary.available} available · ${run.lastRun.summary.errors} error(s)`
+                  : run.lastRun?.error
+                    ? 'Failed'
+                    : '—'}
+              </dd>
+            </div>
+          </dl>
+          {run.lastRun?.error && (
+            <div className="inline-error">
+              <calcite-icon icon="exclamation-mark-triangle" scale="s" />
+              {run.lastRun.error}
+            </div>
+          )}
+        </div>
+        <div className="surface surface--compact">
+          <div className="section-heading">
+            <div>
+              <span className="eyebrow">Sources</span>
+              <h2>How software is tracked</h2>
+            </div>
+          </div>
+          <ul className="activity-list">
+            <li>
+              <span className="activity-icon activity-icon--success">
+                <calcite-icon icon="download-to" scale="s" />
+              </span>
+              <span>
+                <strong>{counts.downloaded} auto-downloaded</strong>
+                <small>github · direct · json-feed · sourceforge — fetched and delivered</small>
+              </span>
+            </li>
+            <li>
+              <span className="activity-icon">
+                <calcite-icon icon="search" scale="s" />
+              </span>
+              <span>
+                <strong>{counts.detect} detect-only</strong>
+                <small>scrape / detect-mode — new versions reported, not downloaded</small>
+              </span>
+            </li>
+            <li>
+              <span className="activity-icon">
+                <calcite-icon icon="lock" scale="s" />
+              </span>
+              <span>
+                <strong>{counts.manual} manual</strong>
+                <small>licensed or blocked — obtained by hand, detected where possible</small>
+              </span>
+            </li>
+          </ul>
+        </div>
+      </section>
+    </>
+  );
+}
+
+function matchesSearch(item, term) {
+  if (!term) return true;
+  const haystack = `${item.name ?? ''} ${item.source ?? ''}`.toLowerCase();
+  return haystack.includes(term.toLowerCase());
+}
+
+export default function App() {
+  const [theme, setTheme] = useState(resolveInitialTheme);
+  const [navOpen, setNavOpen] = useState(false);
+  const [page, setPage] = useState('overview');
+  const [model, setModel] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(null);
+  const [notice, setNotice] = useState(null);
+  const [search, setSearch] = useState('');
+  const [run, setRun] = useState({ running: false, lastRun: null });
+
+  const pollTimer = useRef(null);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem(THEME_STORAGE_KEY, theme);
+    } catch {
+      // ignore storage failures (private mode etc.)
+    }
+  }, [theme]);
+
+  const refresh = useCallback(async () => {
+    setLoading(true);
+    try {
+      const data = await getStatus();
+      setModel(data);
+      setLoadError(null);
+    } catch (error) {
+      setLoadError(error.message);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    refresh();
+    getRunStatus()
+      .then((status) => setRun(status))
+      .catch(() => {});
+  }, [refresh]);
+
+  const stopPolling = useCallback(() => {
+    if (pollTimer.current) {
+      clearInterval(pollTimer.current);
+      pollTimer.current = null;
+    }
+  }, []);
+
+  useEffect(() => stopPolling, [stopPolling]);
+
+  const pollRun = useCallback(() => {
+    stopPolling();
+    pollTimer.current = setInterval(async () => {
+      try {
+        const status = await getRunStatus();
+        setRun(status);
+        if (!status.running) {
+          stopPolling();
+          if (status.lastRun?.ok) {
+            const summary = status.lastRun.summary;
+            setNotice({
+              tone: 'success',
+              message: `Check complete: ${summary.downloaded} downloaded, ${summary.available} available, ${summary.errors} error(s).`,
+            });
+            refresh();
+          } else if (status.lastRun) {
+            setNotice({ tone: 'error', message: `Run failed: ${status.lastRun.error ?? 'unknown error'}` });
+          }
+        }
+      } catch {
+        stopPolling();
+        setRun((current) => ({ ...current, running: false }));
+        setNotice({ tone: 'error', message: 'Lost connection while polling the fetch cycle.' });
+      }
+    }, RUN_POLL_INTERVAL_MS);
+  }, [refresh, stopPolling]);
+
+  const runCheck = useCallback(async () => {
+    setNotice(null);
+    setRun((current) => ({ ...current, running: true }));
+    try {
+      await triggerRun();
+      pollRun();
+    } catch (error) {
+      setRun((current) => ({ ...current, running: false }));
+      if (error.status === 409) {
+        setNotice({ tone: 'error', message: 'A check is already in progress.' });
+        pollRun();
+      } else {
+        setNotice({ tone: 'error', message: `Could not start the check: ${error.message}` });
+      }
+    }
+  }, [pollRun]);
+
+  const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0 };
+
+  const filtered = useMemo(() => {
+    if (!model) return { downloaded: [], detect: [], manual: [] };
+    return {
+      downloaded: model.downloaded.filter((item) => matchesSearch(item, search)),
+      detect: model.detect.filter((item) => matchesSearch(item, search)),
+      manual: model.manual.filter((item) => matchesSearch(item, search)),
+    };
+  }, [model, search]);
+
+  const [title, subtitle] = pageDetails[page];
+  const showToolbar = ['downloaded', 'detect', 'manual'].includes(page);
+  const resultCount =
+    page === 'downloaded'
+      ? filtered.downloaded.length
+      : page === 'detect'
+        ? filtered.detect.length
+        : page === 'manual'
+          ? filtered.manual.length
+          : 0;
+
+  return (
+    <div className={`app-shell app-shell--${theme} calcite-mode-${theme}`}>
+      <header className="topbar">
+        <div className="brand">
+          <button
+            className="mobile-menu"
+            aria-label="Toggle navigation"
+            onClick={() => setNavOpen(!navOpen)}
+          >
+            <calcite-icon icon="hamburger" />
+          </button>
+          <div className="brand__mark">
+            <calcite-icon icon="download-to" />
+          </div>
+          <div>
+            <strong>Software Fetcher</strong>
+            <span>Release tracking &amp; delivery</span>
+          </div>
+        </div>
+        <div className="environment">
+          <span className="environment__label">Delivery</span>
+          <span className="environment__route">
+            <strong>Sources</strong>
+            <calcite-icon icon="arrow-right" scale="s" />
+            <strong>{model?.destinations ?? 'folder'}</strong>
+          </span>
+        </div>
+        <div className="topbar__actions">
+          <span className="data-source">Live data</span>
+          <button
+            className="theme-toggle"
+            aria-label={`Use ${theme === 'dark' ? 'light' : 'dark'} mode`}
+            title={`Use ${theme === 'dark' ? 'light' : 'dark'} mode`}
+            onClick={() => setTheme((current) => (current === 'dark' ? 'light' : 'dark'))}
+          >
+            <calcite-icon icon={theme === 'dark' ? 'brightness' : 'moon'} />
+          </button>
+          <div className="user">
+            <span className="user__avatar">{initials('Software Fetcher')}</span>
+            <span>
+              <strong>Dashboard</strong>
+              <small>Read only</small>
+            </span>
+            <calcite-icon icon="chevron-down" scale="s" />
+          </div>
+        </div>
+      </header>
+      <div className="shell-body">
+        <aside className={`sidebar ${navOpen ? 'sidebar--open' : ''}`}>
+          <nav aria-label="Primary navigation">
+            {navigationItems.map((item) => {
+              const badge =
+                item.id === 'downloaded'
+                  ? counts.downloaded
+                  : item.id === 'detect'
+                    ? counts.detect
+                    : item.id === 'manual'
+                      ? counts.manual
+                      : null;
+              return (
+                <button
+                  key={item.id}
+                  className={page === item.id ? 'nav-item nav-item--active' : 'nav-item'}
+                  onClick={() => {
+                    setPage(item.id);
+                    setNavOpen(false);
+                  }}
+                >
+                  <calcite-icon icon={item.icon} />
+                  <span>{item.label}</span>
+                  {badge ? <span className="nav-count nav-count--brand">{badge}</span> : null}
+                </button>
+              );
+            })}
+          </nav>
+          <div className="sidebar__footer">
+            <div className="system-state">
+              <span className="pulse" />
+              <span>
+                <strong>{loadError ? 'Backend unreachable' : 'Connected'}</strong>
+                <small>
+                  {model?.generatedAt ? `Updated ${formatRelativeTime(model.generatedAt)}` : 'Loading…'}
+                </small>
+              </span>
+            </div>
+          </div>
+        </aside>
+        <main className="workspace">
+          <div className="page-heading">
+            <div>
+              <span className="eyebrow">{model?.destinations ?? 'software-fetcher'}</span>
+              <h1>{title}</h1>
+              <p>{subtitle}</p>
+            </div>
+            <div className="page-heading__actions">
+              <calcite-button
+                appearance="solid"
+                icon-start="play"
+                loading={run.running || undefined}
+                disabled={run.running || undefined}
+                onClick={runCheck}
+              >
+                Run check now
+              </calcite-button>
+              <calcite-button
+                appearance="outline"
+                icon-start="refresh"
+                loading={loading || undefined}
+                onClick={refresh}
+              >
+                Refresh
+              </calcite-button>
+            </div>
+          </div>
+
+          {notice && (
+            <div className={`notice notice--${notice.tone}`}>
+              <calcite-icon icon={notice.tone === 'error' ? 'exclamation-mark-triangle' : 'check-circle'} />
+              <span>{notice.message}</span>
+              <button aria-label="Dismiss" onClick={() => setNotice(null)}>
+                <calcite-icon icon="x" scale="s" />
+              </button>
+            </div>
+          )}
+          {loadError && (
+            <div className="notice notice--error">
+              <calcite-icon icon="exclamation-mark-triangle" />
+              <span>
+                Could not reach the fetcher server: {loadError}. Start it with{' '}
+                <span className="mono">npm run ui</span> (port 8787).
+              </span>
+              <button aria-label="Dismiss" onClick={() => setLoadError(null)}>
+                <calcite-icon icon="x" scale="s" />
+              </button>
+            </div>
+          )}
+
+          {showToolbar && (
+            <div className="toolbar">
+              <div className="search-box">
+                <calcite-icon icon="search" scale="s" />
+                <input
+                  aria-label="Search software"
+                  placeholder="Search software"
+                  value={search}
+                  onChange={(event) => setSearch(event.target.value)}
+                />
+              </div>
+              <span className="result-count">{resultCount} items</span>
+            </div>
+          )}
+
+          {loading && !model ? (
+            <EmptyState
+              icon="refresh"
+              title="Loading software status"
+              description="Requesting the latest tracked versions from the fetcher server."
+            />
+          ) : (
+            <>
+              {page === 'overview' && (
+                <Overview model={model} onRunCheck={runCheck} run={run} setPage={setPage} />
+              )}
+              {page === 'downloaded' && <Downloaded rows={filtered.downloaded} />}
+              {page === 'detect' && <Detect rows={filtered.detect} />}
+              {page === 'manual' && <Manual rows={filtered.manual} />}
+            </>
+          )}
+        </main>
+      </div>
+    </div>
+  );
+}

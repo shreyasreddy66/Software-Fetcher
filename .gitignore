@@ -1,6 +1,12 @@
+# Dependencies (npm workspaces hoist to the root node_modules)
 node_modules/
+
+# Environment files (may live at the repo root or inside a package)
+.env
+packages/*/.env
+
+# Runtime data — generated inside each package
 logs/
 state/
 downloads/
 *.log
-.env

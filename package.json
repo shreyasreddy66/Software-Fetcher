@@ -1,18 +1,26 @@
 {
   "name": "software-fetcher",
   "version": "1.0.0",
-  "description": "Node.js backend that detects and fetches the latest stable releases of configurable software, tracks versions, and alerts on new downloads.",
-  "main": "src/index.js",
-  "type": "commonjs",
+  "description": "Monorepo for the Software Fetcher: a Node.js backend that detects and fetches the latest stable releases of configurable software, tracks versions, and alerts on new downloads.",
+  "private": true,
+  "workspaces": [
+    "packages/fetcher",
+    "packages/frontend"
+  ],
   "scripts": {
-    "start": "node src/index.js --daemon",
-    "check": "node src/index.js --once",
-    "daemon": "node src/index.js --daemon",
-    "status": "node src/index.js --status",
-    "ui": "node src/index.js --serve",
-    "mailbox": "node scripts/local-mailbox.js",
-    "test-email:local": "node src/index.js --test-email --local",
-    "check:local": "node src/index.js --once --local"
+    "dev": "concurrently --names \"server,ui\" --prefix-colors \"blue,magenta\" \"npm:dev:server\" \"npm:dev:ui\"",
+    "dev:server": "npm run ui --workspace @software-fetcher/fetcher",
+    "dev:ui": "npm run dev --workspace @software-fetcher/frontend",
+    "build:ui": "npm run build --workspace @software-fetcher/frontend",
+    "lint:ui": "npm run lint --workspace @software-fetcher/frontend",
+    "start": "npm run start --workspace @software-fetcher/fetcher",
+    "check": "npm run check --workspace @software-fetcher/fetcher",
+    "daemon": "npm run daemon --workspace @software-fetcher/fetcher",
+    "status": "npm run status --workspace @software-fetcher/fetcher",
+    "ui": "npm run ui --workspace @software-fetcher/fetcher",
+    "mailbox": "npm run mailbox --workspace @software-fetcher/fetcher",
+    "test-email:local": "npm run test-email:local --workspace @software-fetcher/fetcher",
+    "check:local": "npm run check:local --workspace @software-fetcher/fetcher"
   },
   "keywords": [
     "software",
@@ -23,12 +31,13 @@
   ],
   "author": "",
   "license": "MIT",
-  "dependencies": {
-    "node-cron": "^3.0.3",
-    "node-notifier": "^10.0.1",
-    "nodemailer": "^10.0.10"
+  "engines": {
+    "node": ">=20"
   },
   "devDependencies": {
-    "smtp-server": "^3.19.13"
+    "concurrently": "9.1.2"
+  },
+  "allowScripts": {
+    "esbuild@0.21.5": true
   }
 }
