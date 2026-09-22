@@ -108,6 +108,11 @@ software (with download links + last detected time), and manual / can't
 auto-download software. It reads live from `config/software.json` and
 `state/versions.json`.
 
+Times are shown as relative ("2 days ago"), with the exact local timestamp on
+hover. For downloaded items the **Location** column prefers the Nexus delivery
+and links straight to the Nexus browse folder for that app; otherwise it shows
+the local/UNC folder path.
+
 A **Run check now** button triggers a fetch cycle on demand (the same work the
 daily task does); it disables while running, shows the result, and reloads. Only
 one run happens at a time. A JSON view is at `/api/status`.
@@ -310,16 +315,25 @@ new config entry — no code changes. The five fetchable sources plus `manual`:
 
 ### `github`
 
-Uses GitHub's `/releases/latest` endpoint (returns the most recent
-non-prerelease, non-draft release — stable only).
+By default, uses GitHub's `/releases/latest` endpoint (the release the
+maintainer marked "Latest"; excludes pre-releases and drafts).
 
 ```json
 { "id": "git", "name": "Git", "enabled": true, "source": "github",
-  "repo": "git-for-windows/git", "assetPattern": "Git-.*-64-bit\\.exe$" }
+  "repo": "git-for-windows/git", "selectLatest": "max-semver",
+  "assetPattern": "Git-.*-64-bit\\.exe$" }
 ```
 
 - `repo` — `owner/name`
 - `assetPattern` — regex to pick the installer asset from the release
+- `selectLatest` — how to choose the release:
+  - `"github-latest"` (default) — trust GitHub's "Latest" designation (1 API call)
+  - `"max-semver"` — list all releases and pick the **highest** version, so a
+    maintainer mismarking "Latest" (e.g. patching an old line) can't hand back an
+    older version. Costs one extra API call; pre-releases/drafts still excluded.
+
+Regardless of this setting, the fetcher never downgrades (see
+[Notes](#notes)) — it won't replace a newer fetched version with an older one.
 
 ### `direct`
 
@@ -356,7 +370,10 @@ template.
 - `versionField` — dot-path to the version (e.g. `releases.0.version`), or
 - `findLatest` — pick from an array: `{ arrayPath, where, pick, versionField }`
   (`where` values may be a literal, `"__truthy__"`, or `"__falsy__"`; `pick` is
-  `"first"` or `"max-semver"`)
+  `"first"` or `"max-semver"`). Use **`"max-semver"`** to get the true latest by
+  semantic version rather than trusting the feed's order — this is what stops a
+  downgrade when a vendor publishes an older line's point release after a newer
+  one (e.g. Node v24.2 then v23.5).
 - `downloadUrl` / `assetName` — templates (see [template variables](#template-variables))
 
 ### `scrape`
@@ -581,6 +598,11 @@ auth and overrides nothing you've exported.
   (or, for `direct` sources, the content fingerprint is unchanged), it's skipped.
 - **Detect-only never downloads:** `scrape`/`manual` items only compare versions
   and report "update available"; they alert once per new version, not every run.
+- **Never downgrades:** for versioned sources the fetcher only downloads when
+  the resolved version is strictly **greater** by semantic version than what was
+  last fetched. If a vendor releases across concurrent lines (e.g. v24.2 today,
+  a v23.5 point release tomorrow), it keeps the newer version and logs the skip.
+  (`direct`/content-hash sources have no version to compare and are unaffected.)
 - **Resilient cycle:** a failure on one entry is logged and the run continues —
   one broken source never blocks the others.
 - **Alerts:** desktop notifications use `node-notifier`; the run summary can

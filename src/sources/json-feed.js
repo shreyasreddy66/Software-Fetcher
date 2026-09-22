@@ -30,6 +30,11 @@ function readPath(obj, pathStr) {
  * Spec shape:
  *   { arrayPath, where: { field: value, ... }, pick: "first" | "max-semver",
  *     versionField }
+ *
+ * Use pick "max-semver" to get the TRUE latest by semantic version (the highest
+ * version), rather than "first" which trusts the feed's ordering. max-semver is
+ * what prevents a downgrade when a vendor publishes an older line's point
+ * release after a newer one (e.g. v24.2 then v23.5).
  */
 function selectFromArray(json, spec) {
   const arr = readPath(json, spec.arrayPath);
@@ -59,15 +64,23 @@ function selectFromArray(json, spec) {
     candidates = candidates.slice().sort((a, b) => {
       const av = String(readPath(a, spec.versionField) || "");
       const bv = String(readPath(b, spec.versionField) || "");
-      return compareSemver(bv, av); // descending
+      return compareSemver(bv, av); // descending -> highest first
     });
   }
   return candidates[0];
 }
 
 function compareSemver(a, b) {
-  const pa = String(a).split(/[.+-]/).map((n) => parseInt(n, 10) || 0);
-  const pb = String(b).split(/[.+-]/).map((n) => parseInt(n, 10) || 0);
+  // Strip a leading "v" (e.g. Node's "v24.21.0") so the first numeric segment
+  // isn't lost to NaN, which would corrupt the comparison.
+  const parts = (s) =>
+    String(s)
+      .trim()
+      .replace(/^v/i, "")
+      .split(/[.+-]/)
+      .map((n) => parseInt(n, 10) || 0);
+  const pa = parts(a);
+  const pb = parts(b);
   const len = Math.max(pa.length, pb.length);
   for (let i = 0; i < len; i++) {
     const d = (pa[i] || 0) - (pb[i] || 0);
@@ -125,4 +138,8 @@ async function resolveLatest(entry) {
   return { version, assetName, downloadUrl };
 }
 
-module.exports = { resolveLatest, __test: { readPath, compareSemver } };
+module.exports = {
+  resolveLatest,
+  compareSemver,
+  __test: { readPath, compareSemver },
+};

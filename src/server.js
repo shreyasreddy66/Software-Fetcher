@@ -47,10 +47,22 @@ function buildModel() {
         note: entry.note || null,
       });
     } else {
-      const loc =
-        (s.deliveries && s.deliveries[0] && s.deliveries[0].location) ||
-        s.filePath ||
-        null;
+      const deliveries = s.deliveries || [];
+      // Prefer the Nexus delivery for display (clickable to the Nexus UI);
+      // fall back to a folder delivery, then the legacy filePath.
+      const nexusDelivery = deliveries.find((d) => d.type === "nexus");
+      const folderDelivery = deliveries.find((d) => d.type === "folder");
+      const chosen = nexusDelivery || folderDelivery || deliveries[0] || null;
+
+      let location = (chosen && chosen.location) || s.filePath || null;
+      let locationType = chosen ? chosen.type : location ? "folder" : null;
+      let locationLink = null;
+      if (nexusDelivery) {
+        location = nexusDelivery.location;
+        locationType = "nexus";
+        locationLink = nexusBrowseUrl(nexusDelivery.location);
+      }
+
       downloaded.push({
         id: entry.id,
         name: entry.name,
@@ -59,7 +71,9 @@ function buildModel() {
         fetchedAt: s.fetchedAt || null,
         latestVersion: s.latestVersion || null,
         lastCheckedAt: s.lastCheckedAt || null,
-        location: loc,
+        location,
+        locationType,
+        locationLink,
         updateAvailable: !!(
           s.fetchedVersion &&
           s.latestVersion &&
@@ -88,6 +102,30 @@ function buildModel() {
   };
 }
 
+/**
+ * Turn a raw Nexus content URL into a Nexus UI "browse" link for the folder
+ * that contains the file. Example:
+ *   http://host:8081/repository/raw-artifacts/software/nodejs/node.msi
+ *   -> http://host:8081/#browse/browse:raw-artifacts:software%2Fnodejs
+ * Returns null if the URL doesn't look like a Nexus repository URL.
+ */
+function nexusBrowseUrl(rawUrl) {
+  try {
+    const u = new URL(rawUrl);
+    const m = u.pathname.match(/^\/repository\/([^/]+)\/(.*)$/);
+    if (!m) return null;
+    const repo = m[1];
+    const objectPath = m[2]; // software/nodejs/node.msi
+    const folderPath = objectPath.replace(/\/[^/]*$/, ""); // drop the filename
+    if (!folderPath) return `${u.origin}/#browse/browse:${repo}`;
+    // Nexus browse route encodes the path with the repo prefix stripped and
+    // slashes percent-encoded.
+    return `${u.origin}/#browse/browse:${repo}:${encodeURIComponent(folderPath)}`;
+  } catch (_) {
+    return null;
+  }
+}
+
 // ---- HTML rendering (server-side, no client framework) ------------------
 
 function esc(v) {
@@ -99,16 +137,58 @@ function esc(v) {
     .replace(/"/g, "&quot;");
 }
 
+/**
+ * Human "2 days ago" style relative time. The exact local timestamp is kept in
+ * the title attribute so hovering still shows precision.
+ */
+function relativeTime(iso) {
+  const d = new Date(iso);
+  const diffMs = Date.now() - d.getTime();
+  const past = diffMs >= 0;
+  const s = Math.abs(diffMs) / 1000;
+  const units = [
+    ["year", 31536000],
+    ["month", 2592000],
+    ["week", 604800],
+    ["day", 86400],
+    ["hour", 3600],
+    ["minute", 60],
+    ["second", 1],
+  ];
+  if (s < 45) return "just now";
+  for (const [name, secs] of units) {
+    const n = Math.floor(s / secs);
+    if (n >= 1) {
+      const label = `${n} ${name}${n === 1 ? "" : "s"}`;
+      return past ? `${label} ago` : `in ${label}`;
+    }
+  }
+  return "just now";
+}
+
 function fmtDate(iso) {
   if (!iso) return '<span class="muted">never</span>';
   const d = new Date(iso);
   if (isNaN(d.getTime())) return esc(iso);
-  return `<span title="${esc(iso)}">${d.toLocaleString()}</span>`;
+  // Relative label, with the exact local time on hover.
+  return `<span title="${esc(d.toLocaleString())}">${esc(relativeTime(iso))}</span>`;
 }
 
 function linkCell(url) {
   if (!url) return '<span class="muted">—</span>';
   return `<a href="${esc(url)}" target="_blank" rel="noopener">Download</a>`;
+}
+
+/**
+ * Location cell for downloaded items: if it's a Nexus delivery, render a link
+ * to the Nexus browse folder; otherwise show the (folder) path as text.
+ */
+function locationCell(it) {
+  if (!it.location) return '<span class="muted">—</span>';
+  if (it.locationType === "nexus" && it.locationLink) {
+    return `<a href="${esc(it.locationLink)}" target="_blank" rel="noopener" title="${esc(it.location)}">Nexus: ${esc(it.location)}</a>`;
+  }
+  return `<span class="path" title="${esc(it.location)}">${esc(it.location)}</span>`;
 }
 
 function renderPage(model) {
@@ -120,7 +200,7 @@ function renderPage(model) {
         ${it.updateAvailable ? `<span class="badge warn">update: ${esc(it.latestVersion)}</span>` : ""}</td>
       <td>${fmtDate(it.fetchedAt)}</td>
       <td>${fmtDate(it.lastCheckedAt)}</td>
-      <td class="path">${esc(it.location) || '<span class="muted">—</span>'}</td>
+      <td>${locationCell(it)}</td>
     </tr>`
     )
     .join("");

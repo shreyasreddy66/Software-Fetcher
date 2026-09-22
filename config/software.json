@@ -140,6 +140,7 @@
       "enabled": true,
       "source": "github",
       "nexusApp": "git",
+      "selectLatest": "max-semver",
       "repo": "git-for-windows/git",
       "assetPattern": "Git-.*-64-bit\\.exe$"
     },
@@ -242,12 +243,12 @@
       "findLatest": {
         "arrayPath": "",
         "where": { "lts": "__truthy__" },
-        "pick": "first",
+        "pick": "max-semver",
         "versionField": "version"
       },
       "downloadUrl": "https://nodejs.org/dist/${version}/node-${version}-x64.msi",
       "assetName": "node-${version}-x64.msi",
-      "note": "Uses latest LTS. Set where to {} to track the absolute latest current release instead."
+      "note": "Latest LTS by semantic version (pick max-semver picks the highest LTS across concurrent lines). Set where to {} to track the absolute latest release instead."
     },
     {
       "id": "notepad++",
@@ -255,6 +256,7 @@
       "enabled": true,
       "source": "github",
       "nexusApp": "notepad-plus-plus",
+      "selectLatest": "max-semver",
       "repo": "notepad-plus-plus/notepad-plus-plus",
       "assetPattern": "^npp\\..*Installer\\.x64\\.exe$"
     },

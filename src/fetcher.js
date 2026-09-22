@@ -15,6 +15,7 @@ const emailer = require("./emailer");
 const githubSource = require("./sources/github");
 const directSource = require("./sources/direct");
 const jsonFeedSource = require("./sources/json-feed");
+const { compareSemver } = jsonFeedSource;
 const scrapeSource = require("./sources/scrape");
 const sourceforgeSource = require("./sources/sourceforge");
 const esriPatchesSource = require("./sources/esri-patches");
@@ -345,15 +346,34 @@ async function processEntry(entry, config, currentState, report) {
 
   let isNew;
   if (useFingerprint) {
+    // content-hash sources (direct): no real version, compare fingerprint.
     const haveState = previous && previous.fetchedVersion;
     isNew = !haveState || previousFingerprint !== latest.fingerprint;
+  } else if (!previousVersion) {
+    // Nothing fetched yet — anything is new.
+    isNew = true;
   } else {
-    isNew = previousVersion !== latest.version;
+    // Versioned source: only treat as new if strictly NEWER by semantic
+    // version, so we always keep the true latest and never downgrade when a
+    // vendor publishes an older line's point release after a newer one
+    // (e.g. v24.2 today, v23.5 tomorrow).
+    const cmp = compareSemver(latest.version, previousVersion);
+    if (cmp > 0) {
+      isNew = true;
+    } else {
+      isNew = false;
+      if (cmp < 0) {
+        logger.info(
+          `${entry.name}: resolved ${latest.version} is older than fetched ${previousVersion}; ` +
+            `keeping the newer version (no downgrade).`
+        );
+      }
+    }
   }
 
   if (!isNew) {
-    logger.info(`${entry.name} is already up to date (${latest.version}). No download needed.`);
-    report.upToDate.push({ name: entry.name, version: latest.version });
+    logger.info(`${entry.name} is already up to date (${previousVersion || latest.version}). No download needed.`);
+    report.upToDate.push({ name: entry.name, version: previousVersion || latest.version });
     state.save(currentState);
     return;
   }

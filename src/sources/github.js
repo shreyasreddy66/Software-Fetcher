@@ -47,13 +47,25 @@ function httpsGetJson(url) {
   });
 }
 
+const { compareSemver } = require("./json-feed");
+
+function tagToVersion(tag) {
+  return String(tag || "").replace(/^v/i, "").trim();
+}
+
 /**
  * Resolve the latest STABLE release for a GitHub-hosted software entry.
  *
- * GitHub's /releases/latest endpoint returns the most recent NON-prerelease,
- * NON-draft release, which is exactly what "stable, no betas or alphas" means.
+ * By default (selectLatest: "github-latest") this uses GitHub's /releases/latest
+ * endpoint — the release the maintainer marked "Latest" — which excludes
+ * pre-releases and drafts.
  *
- * @param {object} entry - software config entry ({ repo, assetPattern, ... })
+ * Set selectLatest: "max-semver" to instead list all releases and pick the
+ * HIGHEST version by semantic version. This guarantees the true latest even if
+ * a maintainer mismarks "Latest" (e.g. publishes a patch to an old line), at
+ * the cost of an extra API call. Pre-releases/drafts are still excluded.
+ *
+ * @param {object} entry - software config entry ({ repo, assetPattern, selectLatest, ... })
  * @returns {Promise<{version: string, assetName: string, downloadUrl: string, publishedAt: string, releaseUrl: string}>}
  */
 async function resolveLatest(entry) {
@@ -61,16 +73,31 @@ async function resolveLatest(entry) {
     throw new Error(`GitHub source for "${entry.id}" requires a "repo" field.`);
   }
 
-  const apiUrl = `https://api.github.com/repos/${entry.repo}/releases/latest`;
-  const release = await httpsGetJson(apiUrl);
-
-  if (release.prerelease || release.draft) {
-    throw new Error(
-      `Latest release for ${entry.repo} is a pre-release/draft; skipping (stable only).`
+  let release;
+  if (entry.selectLatest === "max-semver") {
+    const listUrl = `https://api.github.com/repos/${entry.repo}/releases?per_page=100`;
+    const releases = await httpsGetJson(listUrl);
+    const stable = (Array.isArray(releases) ? releases : []).filter(
+      (r) => r && !r.prerelease && !r.draft && (r.tag_name || r.name)
     );
+    if (stable.length === 0) {
+      throw new Error(`No stable releases found for ${entry.repo}.`);
+    }
+    stable.sort((a, b) =>
+      compareSemver(tagToVersion(b.tag_name || b.name), tagToVersion(a.tag_name || a.name))
+    );
+    release = stable[0]; // highest version
+  } else {
+    const apiUrl = `https://api.github.com/repos/${entry.repo}/releases/latest`;
+    release = await httpsGetJson(apiUrl);
+    if (release.prerelease || release.draft) {
+      throw new Error(
+        `Latest release for ${entry.repo} is a pre-release/draft; skipping (stable only).`
+      );
+    }
   }
 
-  const version = (release.tag_name || release.name || "").replace(/^v/i, "").trim();
+  const version = tagToVersion(release.tag_name || release.name);
   if (!version) {
     throw new Error(`Could not determine version for ${entry.repo}.`);
   }
