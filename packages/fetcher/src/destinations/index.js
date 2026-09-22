@@ -63,4 +63,32 @@ function describe(config) {
     .join(", ");
 }
 
-module.exports = { deliverAll, getDestinations, describe };
+/**
+ * Run retention/cleanup on every enabled Nexus destination that has a
+ * `retention` block with `enabled: true`. Currently only Nexus supports it
+ * (folder deliveries keep every version by design). Returns one result per
+ * destination that ran; an empty array means nothing was configured.
+ */
+async function purgeRetention(config, { force = false } = {}) {
+  const results = [];
+  for (const dest of getDestinations(config)) {
+    if (dest.enabled === false) continue;
+    if (dest.type !== "nexus") continue;
+    if (!dest.retention) continue;
+    // During a fetch cycle, only run when retention.enabled is true. On demand
+    // (force=true, e.g. the UI button or `npm run purge`), run any nexus
+    // destination that has a retention block — the click is the opt-in.
+    if (!force && dest.retention.enabled !== true) continue;
+
+    try {
+      const summary = await nexus.purgeOldVersions(dest);
+      results.push({ repo: dest.repo, ok: true, ...summary });
+    } catch (err) {
+      logger.error(`Nexus retention on "${dest.repo}" failed: ${err.message}`);
+      results.push({ repo: dest.repo, ok: false, error: err.message });
+    }
+  }
+  return results;
+}
+
+module.exports = { deliverAll, getDestinations, describe, purgeRetention };

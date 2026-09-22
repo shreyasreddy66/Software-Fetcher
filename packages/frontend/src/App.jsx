@@ -1,6 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigationItems, pageDetails } from './navigation.js';
-import { getRunStatus, getStatus, triggerRun } from './api/client.js';
+import {
+  getPurgeStatus,
+  getRunStatus,
+  getStatus,
+  triggerPurge,
+  triggerRun,
+} from './api/client.js';
 
 const THEME_STORAGE_KEY = 'software-fetcher-theme';
 const RUN_POLL_INTERVAL_MS = 1500;
@@ -330,7 +336,8 @@ function Manual({ rows }) {
   );
 }
 
-function Overview({ model, onRunCheck, run, setPage }) {
+function Overview({ model, onRunCheck, run, setPage, onPurge, purge }) {
+  const purgeBusy = purge.running || purge.purging;
   const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0 };
   const downloaded = model?.downloaded ?? [];
   const detect = model?.detect ?? [];
@@ -468,6 +475,61 @@ function Overview({ model, onRunCheck, run, setPage }) {
               {run.lastRun.error}
             </div>
           )}
+          {model?.nexusRetention?.available && (
+            <>
+              <div className="section-heading" style={{ marginTop: '10px' }}>
+                <div>
+                  <span className="eyebrow">Nexus retention</span>
+                  <h2>Clean up old versions</h2>
+                </div>
+                <div className="action-group">
+                  <calcite-button
+                    appearance="outline"
+                    icon-start="trash"
+                    scale="s"
+                    loading={purgeBusy || undefined}
+                    disabled={purgeBusy || undefined}
+                    onClick={() => onPurge(true)}
+                  >
+                    Preview
+                  </calcite-button>
+                  <calcite-button
+                    appearance="solid"
+                    icon-start="trash"
+                    scale="s"
+                    loading={purgeBusy || undefined}
+                    disabled={purgeBusy || undefined}
+                    onClick={() => onPurge(false)}
+                  >
+                    Purge now
+                  </calcite-button>
+                </div>
+              </div>
+              <p className="quiet-note">
+                Deletes superseded versions from{' '}
+                <span className="mono">{model.nexusRetention.repo}</span>, keeping the newest{' '}
+                {model.nexusRetention.keepMinimum} per app
+                {model.nexusRetention.purgeAfter
+                  ? ` and anything newer than ${model.nexusRetention.purgeAfter}`
+                  : ''}
+                . <strong>Preview</strong> lists what would be removed without deleting.
+              </p>
+              {purge.lastPurge && (
+                <dl className="detail-list">
+                  <div>
+                    <dt>Last {purge.lastPurge.dryRun ? 'preview' : 'purge'}</dt>
+                    <dd>
+                      {purge.lastPurge.ok
+                        ? purge.lastPurge.noop
+                          ? 'Nothing to purge'
+                          : `${purge.lastPurge.dryRun ? 'Would delete' : 'Deleted'} ${purge.lastPurge.summary.deleted} · kept ${purge.lastPurge.summary.kept} · ${purge.lastPurge.summary.errors} error(s)`
+                        : `Failed: ${purge.lastPurge.error ?? 'unknown error'}`}
+                    </dd>
+                  </div>
+                </dl>
+              )}
+            </>
+          )}
         </div>
         <div className="surface surface--compact">
           <div className="section-heading">
@@ -527,8 +589,10 @@ export default function App() {
   const [notice, setNotice] = useState(null);
   const [search, setSearch] = useState('');
   const [run, setRun] = useState({ running: false, lastRun: null });
+  const [purge, setPurge] = useState({ running: false, lastPurge: null });
 
   const pollTimer = useRef(null);
+  const purgeTimer = useRef(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -557,6 +621,9 @@ export default function App() {
     getRunStatus()
       .then((status) => setRun(status))
       .catch(() => {});
+    getPurgeStatus()
+      .then((status) => setPurge(status))
+      .catch(() => {});
   }, [refresh]);
 
   const stopPolling = useCallback(() => {
@@ -566,7 +633,15 @@ export default function App() {
     }
   }, []);
 
+  const stopPurgePolling = useCallback(() => {
+    if (purgeTimer.current) {
+      clearInterval(purgeTimer.current);
+      purgeTimer.current = null;
+    }
+  }, []);
+
   useEffect(() => stopPolling, [stopPolling]);
+  useEffect(() => stopPurgePolling, [stopPurgePolling]);
 
   const pollRun = useCallback(() => {
     stopPolling();
@@ -611,6 +686,59 @@ export default function App() {
       }
     }
   }, [pollRun]);
+
+  const pollPurge = useCallback(() => {
+    stopPurgePolling();
+    purgeTimer.current = setInterval(async () => {
+      try {
+        const status = await getPurgeStatus();
+        setPurge(status);
+        if (!status.purging) {
+          stopPurgePolling();
+          const last = status.lastPurge;
+          if (last?.ok) {
+            const verb = last.dryRun ? 'Preview' : 'Purge';
+            if (last.noop) {
+              setNotice({ tone: 'success', message: `${verb} complete: nothing to purge.` });
+            } else {
+              const s = last.summary;
+              setNotice({
+                tone: 'success',
+                message: `${verb} complete: ${last.dryRun ? 'would delete' : 'deleted'} ${s.deleted}, kept ${s.kept}, ${s.errors} error(s).`,
+              });
+              if (!last.dryRun) refresh();
+            }
+          } else if (last) {
+            setNotice({ tone: 'error', message: `Purge failed: ${last.error ?? 'unknown error'}` });
+          }
+        }
+      } catch {
+        stopPurgePolling();
+        setPurge((current) => ({ ...current, running: false }));
+        setNotice({ tone: 'error', message: 'Lost connection while polling the purge.' });
+      }
+    }, RUN_POLL_INTERVAL_MS);
+  }, [refresh, stopPurgePolling]);
+
+  const runPurge = useCallback(
+    async (dryRun) => {
+      setNotice(null);
+      setPurge((current) => ({ ...current, running: true }));
+      try {
+        await triggerPurge({ dryRun });
+        pollPurge();
+      } catch (error) {
+        setPurge((current) => ({ ...current, running: false }));
+        if (error.status === 409) {
+          setNotice({ tone: 'error', message: 'A purge is already in progress.' });
+          pollPurge();
+        } else {
+          setNotice({ tone: 'error', message: `Could not start the purge: ${error.message}` });
+        }
+      }
+    },
+    [pollPurge],
+  );
 
   const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0 };
 
@@ -795,7 +923,14 @@ export default function App() {
           ) : (
             <>
               {page === 'overview' && (
-                <Overview model={model} onRunCheck={runCheck} run={run} setPage={setPage} />
+                <Overview
+                  model={model}
+                  onRunCheck={runCheck}
+                  run={run}
+                  setPage={setPage}
+                  onPurge={runPurge}
+                  purge={purge}
+                />
               )}
               {page === 'downloaded' && <Downloaded rows={filtered.downloaded} />}
               {page === 'detect' && <Detect rows={filtered.detect} />}

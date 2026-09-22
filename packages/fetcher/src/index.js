@@ -24,6 +24,8 @@ function parseArgs(argv) {
     testEmail: args.includes("--test-email"),
     local: args.includes("--local"),
     serve: args.includes("--serve"),
+    purge: args.includes("--purge"),
+    dryRun: args.includes("--dry-run"),
     port: (() => {
       const i = args.indexOf("--port");
       return i !== -1 && args[i + 1] ? parseInt(args[i + 1], 10) : null;
@@ -73,6 +75,13 @@ async function main() {
   if (opts.status) {
     fetcher.printStatus();
     return;
+  }
+
+  // Nexus retention/cleanup only (no fetching). Add --dry-run to preview.
+  if (opts.purge) {
+    const results = await fetcher.purgeOnce({ dryRun: opts.dryRun });
+    const hadError = results.some((r) => !r.ok);
+    process.exit(hadError ? 1 : 0);
   }
 
   // Daemon mode: run immediately, then schedule daily via cron.

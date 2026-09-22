@@ -15,6 +15,25 @@ function buildModel() {
   const config = fetcher.loadConfig();
   const st = state.load();
 
+  // Whether a Nexus destination has retention configured (enables the UI purge
+  // button). "enabled" reflects retention.enabled; when false the button can
+  // still run an on-demand purge, so we surface both.
+  const nexusDest = (config.destinations || []).find(
+    (d) => d.type === "nexus" && d.enabled !== false
+  );
+  const nexusRetention = nexusDest
+    ? {
+        available: true,
+        enabled: !!(nexusDest.retention && nexusDest.retention.enabled),
+        repo: nexusDest.repo || null,
+        purgeAfter: (nexusDest.retention && nexusDest.retention.purgeAfter) || null,
+        keepMinimum:
+          nexusDest.retention && Number.isInteger(nexusDest.retention.keepMinimum)
+            ? nexusDest.retention.keepMinimum
+            : 1,
+      }
+    : { available: false };
+
   const downloaded = [];
   const detect = [];
   const manual = [];
@@ -96,6 +115,7 @@ function buildModel() {
       detect: detect.length,
       manual: manual.length,
     },
+    nexusRetention,
     downloaded,
     detect,
     manual,
@@ -426,6 +446,27 @@ function serve(port = 8787, host = "127.0.0.1") {
   let running = false;
   let lastRun = null; // { startedAt, finishedAt, ok, summary, error }
 
+  // Same guard for the Nexus retention purge.
+  let purging = false;
+  let lastPurge = null; // { startedAt, finishedAt, ok, dryRun, summary, error }
+
+  // Summarize purgeOnce()'s per-destination results into UI-friendly totals.
+  function summarizePurge(results) {
+    const summary = { destinations: results.length, deleted: 0, kept: 0, scanned: 0, errors: 0 };
+    let dryRun = false;
+    const deletedItems = [];
+    for (const r of results) {
+      if (r.dryRun) dryRun = true;
+      summary.deleted += r.deleted || 0;
+      summary.kept += (r.keptRecent || 0) + (r.tooNew || 0);
+      summary.scanned += r.scanned || 0;
+      summary.errors += r.errors ? r.errors.length : 0;
+      if (!r.ok) summary.errors += 1;
+      if (Array.isArray(r.deletedItems)) deletedItems.push(...r.deletedItems);
+    }
+    return { summary, dryRun, deletedItems };
+  }
+
   function sendJson(res, code, obj) {
     res.writeHead(code, { "Content-Type": "application/json; charset=utf-8" });
     res.end(JSON.stringify(obj, null, 2));
@@ -470,6 +511,44 @@ function serve(port = 8787, host = "127.0.0.1") {
       // Poll whether a run is in progress + the last result.
       if (req.url === "/api/run-status") {
         return sendJson(res, 200, { running, lastRun });
+      }
+
+      // Trigger a Nexus retention purge (one at a time). Add ?dryRun=1 to preview.
+      if (req.url.split("?")[0] === "/api/purge" && req.method === "POST") {
+        if (purging) {
+          return sendJson(res, 409, { purging: true, message: "A purge is already in progress." });
+        }
+        const dryRun = /[?&]dryRun=(1|true)\b/.test(req.url);
+        purging = true;
+        const startedAt = new Date().toISOString();
+        logger.info(`Dashboard: manual Nexus purge triggered${dryRun ? " (dry-run)" : ""}.`);
+        fetcher
+          .purgeOnce({ dryRun })
+          .then((results) => {
+            const { summary, dryRun: wasDry, deletedItems } = summarizePurge(results);
+            lastPurge = {
+              startedAt,
+              finishedAt: new Date().toISOString(),
+              ok: true,
+              dryRun: dryRun || wasDry,
+              summary,
+              deletedItems: deletedItems.slice(0, 200),
+              noop: results.length === 0,
+            };
+          })
+          .catch((err) => {
+            lastPurge = { startedAt, finishedAt: new Date().toISOString(), ok: false, dryRun, error: err.message };
+            logger.error(`Dashboard purge failed: ${err.message}`);
+          })
+          .finally(() => {
+            purging = false;
+          });
+        return sendJson(res, 202, { started: true, startedAt, dryRun });
+      }
+
+      // Poll whether a purge is in progress + the last result.
+      if (req.url === "/api/purge-status") {
+        return sendJson(res, 200, { purging, lastPurge });
       }
 
       if (req.url === "/api/status") {

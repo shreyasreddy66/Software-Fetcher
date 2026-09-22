@@ -48,6 +48,7 @@ function httpsGetJson(url) {
 }
 
 const { compareSemver } = require("./json-feed");
+const { versionMatches } = require("../template");
 
 function tagToVersion(tag) {
   return String(tag || "").replace(/^v/i, "").trim();
@@ -78,10 +79,21 @@ async function resolveLatest(entry) {
     const listUrl = `https://api.github.com/repos/${entry.repo}/releases?per_page=100`;
     const releases = await httpsGetJson(listUrl);
     const stable = (Array.isArray(releases) ? releases : []).filter(
-      (r) => r && !r.prerelease && !r.draft && (r.tag_name || r.name)
+      (r) =>
+        r &&
+        !r.prerelease &&
+        !r.draft &&
+        (r.tag_name || r.name) &&
+        // Pin to a major/minor line when configured (latest patch within it).
+        versionMatches(tagToVersion(r.tag_name || r.name), entry.versionConstraint)
     );
     if (stable.length === 0) {
-      throw new Error(`No stable releases found for ${entry.repo}.`);
+      throw new Error(
+        `No stable releases found for ${entry.repo}` +
+          (entry.versionConstraint
+            ? ` matching version constraint ${JSON.stringify(entry.versionConstraint)}.`
+            : ".")
+      );
     }
     stable.sort((a, b) =>
       compareSemver(tagToVersion(b.tag_name || b.name), tagToVersion(a.tag_name || a.name))

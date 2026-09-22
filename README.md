@@ -130,10 +130,12 @@ all software, versions, and download links, and can trigger a check on demand:
 npm run dev
 ```
 
-This starts two things together (via `concurrently`): the fetcher's API server
-on `127.0.0.1:8787` and the frontend dev server on `http://localhost:5173`.
-Browse to **`http://localhost:5173`**. The dev server proxies `/api` to the API
-server, so both must be running — `npm run dev` handles that for you.
+That single command starts both processes together (via `concurrently`): the
+fetcher's API server on `127.0.0.1:8787` and the frontend dev server on
+`http://localhost:5173`. You do **not** need to run `npm run ui` separately —
+`npm run dev` already includes it. Just run `npm run dev` and browse to
+**`http://localhost:5173`** (the dev server proxies `/api` to the API server
+behind the scenes).
 
 The dashboard has an **Overview** plus three sections — auto-downloaded software
 (with last download time + version), detect-only software (with download links +
@@ -153,8 +155,10 @@ npm run build:ui
 npm run preview --workspace @software-fetcher/frontend
 ```
 
-The API server alone (no frontend) is still available with `npm run ui`, which
-serves the JSON at `http://127.0.0.1:8787/api/status` — useful for scripting.
+If you want **only** the API server and not the React UI (for scripting against
+the JSON), run `npm run ui` on its own instead of `npm run dev` — it serves
+`http://127.0.0.1:8787/api/status`. Don't run it alongside `npm run dev`, which
+already starts the API server (you'd get a port-in-use error).
 
 Run as a long-lived daemon that self-schedules daily (keeps a process alive):
 
@@ -246,8 +250,37 @@ Per-software keys:
 | `note`         | Free text shown in status (e.g. why an item is manual).             |
 | `nexusApp`     | Folder name used under the download dir / Nexus prefix (defaults to `id`). |
 | `versionSeparator` | Separator used when appending the version to filenames (default `_`). |
+| `versionConstraint` | Pin to a major/minor line (latest patch within it). See [Pinning to a major version line](#pinning-to-a-major-version-line). |
 
 Fields beyond these depend on the `source` — see [Source types](#source-types).
+
+### Pinning to a major version line
+
+By default an entry tracks the newest version a source offers. To instead track
+the **latest patch within a specific major (or major.minor) line** — e.g. Tomcat
+9.0.x rather than the newest Tomcat, or Node 20.x rather than the newest LTS —
+add a `versionConstraint`:
+
+```json
+{ "versionConstraint": { "major": 9 } }
+{ "versionConstraint": { "minor": "10.1" } }
+{ "versionConstraint": { "prefix": "1.8" } }
+{ "versionConstraint": { "regex": "^20\\." } }
+```
+
+Keys are AND-combined and a leading `v` is ignored. The constraint filters the
+candidate versions **before** the newest is chosen, so you always get the latest
+release on that line and never drift onto a newer major. It applies to:
+
+- **`github`** with `selectLatest: "max-semver"` (filters the release list)
+- **`scrape`** with `pickMax: true` (filters the matched versions)
+- **`json-feed`** — either at the top level, or inside `findLatest` as
+  `findLatest.versionConstraint` (filters array candidates by their
+  `versionField`)
+
+Some feeds are already scoped to one line and need no constraint — e.g. the
+Adoptium `feature_releases/{major}` endpoint and Tomcat's per-major download
+page each only expose their own major line.
 
 ### Versioned filenames
 
@@ -345,7 +378,88 @@ in the repo:
 Set up on the Nexus side: create a **raw (hosted)** repository (e.g.
 `software-installers`) and a user/role with create/update on it. Then set
 `enabled: true` on the destination and export the three env vars. A successful
-upload returns HTTP 201; the status report shows the resulting URLs.
+upload returns HTTP 201; the status report shows the resulting URLs. When the
+Nexus destination succeeds, the dashboard's **Location** column links straight
+to the Nexus browse folder for each app (instead of the local folder path).
+
+#### Test it locally with a Nexus container (optional)
+
+In production you point the fetcher at **your own** Nexus (set `NEXUS_URL` /
+`NEXUS_USERNAME` / `NEXUS_PASSWORD` and flip the destination to
+`"enabled": true`). If you just want to exercise the upload path locally first,
+you can run a throwaway Nexus 3 in Docker. This local test tooling is **not part
+of the shipped repo** — it's purely for local verification:
+
+```powershell
+# 1. Start a local Nexus (first boot takes ~2-4 min)
+docker run -d --name nexus-test -p 8081:8081 -v nexus-data:/nexus-data sonatype/nexus3:latest
+
+# 2. Read the initial admin password
+docker exec nexus-test cat /nexus-data/admin.password
+
+# 3. In the Nexus UI (http://localhost:8081, log in as admin):
+#    - accept the Community Edition EULA when prompted
+#    - create a raw (hosted) repository named "software-installers"
+#    - (optional) set its deployment policy to "Allow redeploy" so re-runs overwrite
+
+# 4. Put the creds in packages/fetcher/.env, set the nexus destination
+#    "enabled": true in config/software.json, then:
+npm run check
+```
+
+The layout ships as `${prefix}/${app}/${version}/${file}`, so uploads land at
+`…/repository/software-installers/software/<app>/<version>/<file>`. Browse them
+at `http://localhost:8081`, or open the dashboard (`npm run dev`) to see the
+Nexus links in the Location column. Tear down with
+`docker rm -f nexus-test` (add `docker volume rm nexus-data` to wipe the data).
+Note: a **fresh** Nexus CE blocks uploads with HTTP 403 until its EULA is
+accepted.
+
+#### Retention / cleanup (purging old versions)
+
+Because each new version is uploaded under its own `…/<app>/<version>/…`
+folder, old installers accumulate in Nexus over time. An optional `retention`
+block on the `nexus` destination cleans them up:
+
+```json
+{ "type": "nexus", "enabled": true, "repo": "software-installers",
+  "prefix": "software", "layout": "${prefix}/${app}/${version}/${file}",
+  "retention": {
+    "enabled": false,
+    "purgeAfter": "1 month",
+    "keepMinimum": 1,
+    "dryRun": false
+  } }
+```
+
+| Field         | Meaning                                                                 |
+| ------------- | ----------------------------------------------------------------------- |
+| `enabled`     | Master switch. **Off by default** — retention deletes data, so opt in.  |
+| `purgeAfter`  | Age threshold. Accepts `"1 month"`, `"30 days"`, `"6 weeks"`, `"90d"`, `"2y"`, etc. A bare number means days. |
+| `keepMinimum` | Always keep this many newest versions per app, regardless of age (default `1`). |
+| `dryRun`      | When `true`, log what *would* be deleted without deleting anything.     |
+
+**How it decides what to delete** (the safe part): for each app it sorts that
+app's versions newest-first (by semantic version, falling back to upload time),
+always keeps the newest `keepMinimum`, and then deletes only the remaining
+versions that are older than `purgeAfter`. So the **current installer is never
+purged for age alone** — only genuinely superseded, aged-out versions go. Set
+`keepMinimum: 3` to keep a few recent versions for rollback.
+
+**When it runs:**
+
+- Automatically at the end of every fetch cycle (`npm run check` / the daily
+  task) when `retention.enabled` is `true`.
+- On demand, without fetching:
+
+  ```powershell
+  npm run purge         # apply the policy now
+  npm run purge:dry     # preview only — logs what would be deleted, deletes nothing
+  ```
+
+Retention only touches the configured Nexus `repo`/`prefix`, uses the same
+`NEXUS_*` credentials as uploads, and reports how many it scanned, deleted, and
+kept. Folder destinations are unaffected — they keep every version by design.
 
 ## Source types
 
@@ -370,6 +484,8 @@ maintainer marked "Latest"; excludes pre-releases and drafts).
   - `"max-semver"` — list all releases and pick the **highest** version, so a
     maintainer mismarking "Latest" (e.g. patching an old line) can't hand back an
     older version. Costs one extra API call; pre-releases/drafts still excluded.
+- `versionConstraint` — with `"max-semver"`, pin to a major/minor line (latest
+  patch within it). See [Pinning to a major version line](#pinning-to-a-major-version-line).
 
 Regardless of this setting, the fetcher never downgrades (see
 [Notes](#notes)) — it won't replace a newer fetched version with an older one.
@@ -412,8 +528,24 @@ template.
   `"first"` or `"max-semver"`). Use **`"max-semver"`** to get the true latest by
   semantic version rather than trusting the feed's order — this is what stops a
   downgrade when a vendor publishes an older line's point release after a newer
-  one (e.g. Node v24.2 then v23.5).
+  one (e.g. Node v24.2 then v23.5). `findLatest` also accepts its own
+  `versionConstraint` (see [Pinning to a major version line](#pinning-to-a-major-version-line)).
+- `assetUrlField` — dot-path to a ready-made download URL **inside the feed**
+  (or inside the `findLatest`-selected element). Use this instead of a
+  `downloadUrl` template when the feed already publishes the installer link —
+  e.g. the Adoptium (Temurin) API exposes it at `binaries.0.installer.link`.
 - `downloadUrl` / `assetName` — templates (see [template variables](#template-variables))
+
+Example — Eclipse Temurin JDK 21, pinned to the Java 21 line, taking the
+installer URL straight from the API response:
+
+```json
+{ "id": "temurin-jdk-21", "name": "Java SE Development Kit 21", "enabled": true,
+  "source": "json-feed",
+  "versionUrl": "https://api.adoptium.net/v3/assets/feature_releases/21/ga?architecture=x64&image_type=jdk&os=windows&vendor=eclipse&page_size=1",
+  "findLatest": { "arrayPath": "", "pick": "first", "versionField": "version_data.semver" },
+  "assetUrlField": "binaries.0.installer.link" }
+```
 
 ### `scrape`
 
@@ -432,6 +564,8 @@ The most fragile source (page layout can change), so it's a last resort.
 - `versionRegex` — regex with a capture group for the version
 - `pickMax` — when `true`, find *all* matches and pick the highest version
   (useful for directory-index listings)
+- `versionConstraint` — pin to a major/minor line; see
+  [Pinning to a major version line](#pinning-to-a-major-version-line)
 - `downloadUrl` / `assetName` — templates
 
 ### `sourceforge`

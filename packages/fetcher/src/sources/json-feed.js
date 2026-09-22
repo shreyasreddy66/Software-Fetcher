@@ -55,8 +55,19 @@ function selectFromArray(json, spec) {
     );
   }
 
+  // Pin to a major/minor version line when configured, comparing against each
+  // element's versionField (latest patch within the line, not newest overall).
+  if (spec.versionConstraint) {
+    candidates = candidates.filter((el) =>
+      versionMatches(String(readPath(el, spec.versionField) || ""), spec.versionConstraint)
+    );
+  }
+
   if (candidates.length === 0) {
-    throw new Error("json-feed: no array element matched the 'where' filter.");
+    throw new Error(
+      "json-feed: no array element matched the 'where' filter" +
+        (spec.versionConstraint ? " / version constraint." : ".")
+    );
   }
 
   const pick = spec.pick || "first";
@@ -89,7 +100,7 @@ function compareSemver(a, b) {
   return 0;
 }
 
-const { buildVersionVars, applyTemplate } = require("../template");
+const { buildVersionVars, applyTemplate, versionMatches } = require("../template");
 
 /**
  * "json-feed" source: fetch a JSON document, extract a version, and build the
@@ -112,12 +123,26 @@ async function resolveLatest(entry) {
 
   const json = await http.getJson(entry.versionUrl);
 
+  // `selected` is the array element chosen by findLatest (when used); it lets
+  // assetUrlField read a real download link straight out of the feed.
   let version;
+  let selected = null;
   if (entry.findLatest) {
-    const el = selectFromArray(json, entry.findLatest);
-    version = readPath(el, entry.findLatest.versionField);
+    // A top-level entry.versionConstraint also applies to findLatest selection.
+    const spec = entry.versionConstraint
+      ? { ...entry.findLatest, versionConstraint: entry.findLatest.versionConstraint || entry.versionConstraint }
+      : entry.findLatest;
+    selected = selectFromArray(json, spec);
+    version = readPath(selected, entry.findLatest.versionField);
   } else {
     version = readPath(json, entry.versionField);
+    if (entry.versionConstraint && !versionMatches(String(version || ""), entry.versionConstraint)) {
+      throw new Error(
+        `json-feed: version "${version}" for "${entry.id}" does not match constraint ${JSON.stringify(
+          entry.versionConstraint
+        )}.`
+      );
+    }
   }
 
   version = version != null ? String(version).trim() : "";
@@ -125,12 +150,29 @@ async function resolveLatest(entry) {
     throw new Error(`json-feed: could not extract version for "${entry.id}".`);
   }
 
-  if (!entry.downloadUrl) {
+  // assetUrlField: dot-path to a ready-made download URL within the selected
+  // element (or the document root when not using findLatest). Used for feeds
+  // like Adoptium that already publish the installer link, so no downloadUrl
+  // template is needed.
+  let downloadUrl = null;
+  if (entry.assetUrlField) {
+    const source = selected != null ? selected : json;
+    const link = readPath(source, entry.assetUrlField);
+    downloadUrl = link != null ? String(link).trim() : "";
+    if (!downloadUrl) {
+      throw new Error(
+        `json-feed: assetUrlField "${entry.assetUrlField}" produced no URL for "${entry.id}".`
+      );
+    }
+  } else if (entry.downloadUrl) {
+    downloadUrl = applyTemplate(entry.downloadUrl, buildVersionVars(version));
+  }
+
+  if (!downloadUrl) {
     return { version, assetName: null, downloadUrl: null };
   }
 
   const vars = buildVersionVars(version);
-  const downloadUrl = applyTemplate(entry.downloadUrl, vars);
   const assetName = entry.assetName
     ? applyTemplate(entry.assetName, vars)
     : path.basename(new URL(downloadUrl).pathname);

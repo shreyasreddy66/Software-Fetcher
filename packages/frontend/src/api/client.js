@@ -59,3 +59,18 @@ export function triggerRun(options) {
     method: 'POST',
   });
 }
+
+// POST to trigger a Nexus retention purge. Pass { dryRun: true } to preview only.
+// Returns 202 when started, or 409 when a purge is already running.
+export function triggerPurge({ dryRun = false, ...options } = {}) {
+  return requestJson(`/api/purge${dryRun ? '?dryRun=1' : ''}`, {
+    ...options,
+    method: 'POST',
+  });
+}
+
+// GET whether a purge is running plus the last result:
+// { purging, lastPurge: { finishedAt, ok, dryRun, noop, summary: { deleted, kept, scanned, errors }, deletedItems, error } }.
+export function getPurgeStatus(options) {
+  return requestJson('/api/purge-status', options);
+}

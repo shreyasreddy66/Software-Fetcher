@@ -20,7 +20,9 @@
     "ui": "npm run ui --workspace @software-fetcher/fetcher",
     "mailbox": "npm run mailbox --workspace @software-fetcher/fetcher",
     "test-email:local": "npm run test-email:local --workspace @software-fetcher/fetcher",
-    "check:local": "npm run check:local --workspace @software-fetcher/fetcher"
+    "check:local": "npm run check:local --workspace @software-fetcher/fetcher",
+    "purge": "npm run purge --workspace @software-fetcher/fetcher",
+    "purge:dry": "npm run purge:dry --workspace @software-fetcher/fetcher"
   },
   "keywords": [
     "software",

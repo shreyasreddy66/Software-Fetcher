@@ -34,6 +34,43 @@ function applyTemplate(tpl, vars) {
 }
 
 /**
+ * Test whether a version string satisfies a version constraint, used to pin an
+ * entry to a specific major (or major.minor) release line so the fetcher tracks
+ * the latest PATCH within that line rather than the newest version overall.
+ *
+ * A constraint is an object with any of:
+ *   { "major": 9 }            -> first numeric segment must equal 9
+ *   { "minor": "10.1" }       -> first two segments must equal "10.1"
+ *   { "prefix": "1.8" }       -> versionPlain must start with "1.8"
+ *   { "regex": "^20\\." }     -> versionPlain must match this regex
+ *
+ * A leading "v" is ignored. When constraint is null/undefined every version
+ * passes (no pinning). Combine keys with AND (all must hold).
+ */
+function versionMatches(version, constraint) {
+  if (!constraint || typeof constraint !== "object") return true;
+  const vars = buildVersionVars(version);
+
+  if (constraint.major != null && String(vars.versionMajor) !== String(constraint.major)) {
+    return false;
+  }
+  if (constraint.minor != null && String(vars.versionMinor) !== String(constraint.minor)) {
+    return false;
+  }
+  if (constraint.prefix != null && !vars.versionPlain.startsWith(String(constraint.prefix))) {
+    return false;
+  }
+  if (constraint.regex != null) {
+    try {
+      if (!new RegExp(constraint.regex).test(vars.versionPlain)) return false;
+    } catch (_) {
+      return false;
+    }
+  }
+  return true;
+}
+
+/**
  * Insert the version into a filename, before the extension, unless the version
  * is already present. Multi-part extensions like ".tar.gz" are preserved.
  *
@@ -65,4 +102,57 @@ function appendVersion(fileName, version, sep = "_") {
   return `${stem}${sep}${safe}${ext}`;
 }
 
-module.exports = { buildVersionVars, applyTemplate, appendVersion };
+/**
+ * Parse a human-friendly duration into milliseconds.
+ *
+ * Accepts a number of unit tokens, e.g.:
+ *   "30 days", "1 month", "6 weeks", "90d", "2y", "12 hours", "1w"
+ * Units (with common abbreviations):
+ *   s/sec/second, m/min/minute, h/hr/hour, d/day, w/week,
+ *   mo/month (~30 days), y/year (~365 days)
+ * A bare number is treated as days. Returns null if it can't be parsed.
+ *
+ * Note: month/year use fixed 30/365-day approximations — fine for coarse
+ * retention windows (this is not calendar arithmetic).
+ */
+function parseDuration(value) {
+  if (value == null) return null;
+  const raw = String(value).trim().toLowerCase();
+  if (!raw) return null;
+
+  const SEC = 1000;
+  const MIN = 60 * SEC;
+  const HOUR = 60 * MIN;
+  const DAY = 24 * HOUR;
+  const WEEK = 7 * DAY;
+  const MONTH = 30 * DAY;
+  const YEAR = 365 * DAY;
+
+  // Bare number -> days.
+  if (/^\d+(\.\d+)?$/.test(raw)) {
+    return Math.round(parseFloat(raw) * DAY);
+  }
+
+  const m = raw.match(/^(\d+(?:\.\d+)?)\s*([a-z]+)$/);
+  if (!m) return null;
+  const n = parseFloat(m[1]);
+  const unit = m[2];
+
+  // Order matters: check "mo"/"month" before the single-letter "m" (minutes).
+  if (/^(mo|mon|month|months)$/.test(unit)) return Math.round(n * MONTH);
+  if (/^(y|yr|yrs|year|years)$/.test(unit)) return Math.round(n * YEAR);
+  if (/^(w|wk|wks|week|weeks)$/.test(unit)) return Math.round(n * WEEK);
+  if (/^(d|day|days)$/.test(unit)) return Math.round(n * DAY);
+  if (/^(h|hr|hrs|hour|hours)$/.test(unit)) return Math.round(n * HOUR);
+  if (/^(m|min|mins|minute|minutes)$/.test(unit)) return Math.round(n * MIN);
+  if (/^(s|sec|secs|second|seconds)$/.test(unit)) return Math.round(n * SEC);
+  return null;
+}
+
+module.exports = {
+  buildVersionVars,
+  applyTemplate,
+  appendVersion,
+  versionMatches,
+  parseDuration,
+};

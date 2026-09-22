@@ -3,7 +3,7 @@
 const path = require("path");
 const http = require("../http");
 
-const { buildVersionVars, applyTemplate } = require("../template");
+const { buildVersionVars, applyTemplate, versionMatches } = require("../template");
 
 function compareSemverDesc(a, b) {
   const pa = String(a).split(".").map((n) => parseInt(n, 10) || 0);
@@ -56,8 +56,17 @@ async function resolveLatest(entry) {
         `scrape: version regex /${entry.versionRegex}/ found no matches on ${entry.versionUrl}.`
       );
     }
-    found.sort(compareSemverDesc);
-    version = found[0];
+    // Pin to a major/minor line when configured (latest patch within it).
+    const eligible = found.filter((v) => versionMatches(v, entry.versionConstraint));
+    if (eligible.length === 0) {
+      throw new Error(
+        `scrape: no version on ${entry.versionUrl} matched constraint ${JSON.stringify(
+          entry.versionConstraint
+        )}.`
+      );
+    }
+    eligible.sort(compareSemverDesc);
+    version = eligible[0];
   } else {
     const re = new RegExp(entry.versionRegex, entry.versionRegexFlags || "i");
     const match = html.match(re);

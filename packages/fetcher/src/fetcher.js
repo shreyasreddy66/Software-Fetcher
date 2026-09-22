@@ -501,6 +501,19 @@ async function runOnce() {
       `${report.upToDate.length} up-to-date, ${report.errors.length} error(s).`
   );
 
+  // Apply Nexus retention/cleanup (deletes superseded, aged-out versions).
+  // No-op unless a nexus destination has retention.enabled = true.
+  try {
+    const purge = await destinations.purgeRetention(config);
+    report.purge = purge;
+    for (const p of purge) {
+      if (!p.ok) report.errors.push(`Nexus retention on ${p.repo}: ${p.error}`);
+    }
+  } catch (err) {
+    logger.error(`Retention error: ${err.message}`);
+    report.errors.push(`Retention error: ${err.message}`);
+  }
+
   // Email the run summary (or write it to logs/last-report.txt if SMTP unset).
   try {
     await emailer.sendRunSummary(config, report);
@@ -510,6 +523,35 @@ async function runOnce() {
 
   logger.info("=== Software fetch cycle finished ===");
   return report;
+}
+
+/**
+ * Run only the Nexus retention/cleanup pass (no fetching). Used by `--purge`.
+ * Pass { dryRun: true } to force a dry run regardless of the config value.
+ */
+async function purgeOnce(opts = {}) {
+  logger.info("=== Nexus retention pass started ===");
+  const config = loadConfig();
+
+  if (opts.dryRun) {
+    // Force dry-run on every nexus destination for this invocation.
+    for (const d of config.destinations || []) {
+      if (d.type === "nexus" && d.retention) d.retention.dryRun = true;
+    }
+  }
+
+  // On demand (CLI/UI), force retention to run for any nexus destination with a
+  // retention block, even if retention.enabled is false — the explicit request
+  // is the opt-in. (The automatic pass in runOnce still respects `enabled`.)
+  const results = await destinations.purgeRetention(config, { force: true });
+  if (results.length === 0) {
+    logger.warn(
+      "No Nexus destination with a retention block found; nothing to purge. " +
+        "Add a retention block under the nexus destination in config/software.json."
+    );
+  }
+  logger.info("=== Nexus retention pass finished ===");
+  return results;
 }
 
 /**
@@ -581,4 +623,4 @@ function printStatus() {
   console.log("");
 }
 
-module.exports = { runOnce, printStatus, loadConfig };
+module.exports = { runOnce, purgeOnce, printStatus, loadConfig };

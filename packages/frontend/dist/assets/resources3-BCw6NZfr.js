@@ -1,1 +1,0 @@
-const o={menuActions:"menu-actions",menuTooltip:"menu-tooltip"},t={menu:"ellipsis"},i={container:"container"};function s(n){return(n==null?void 0:n.tagName)==="CALCITE-ACTION-GROUP"}export{i as C,t as I,o as S,s as i};

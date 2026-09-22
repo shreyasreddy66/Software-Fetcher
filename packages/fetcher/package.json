@@ -13,7 +13,9 @@
     "ui": "node src/index.js --serve",
     "mailbox": "node scripts/local-mailbox.js",
     "test-email:local": "node src/index.js --test-email --local",
-    "check:local": "node src/index.js --once --local"
+    "check:local": "node src/index.js --once --local",
+    "purge": "node src/index.js --purge",
+    "purge:dry": "node src/index.js --purge --dry-run"
   },
   "keywords": [
     "software",
