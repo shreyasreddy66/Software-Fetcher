@@ -10,7 +10,7 @@ Use this location for operational helpers, one-off maintenance workflows, and sc
 ## Script Details
 
 ### `patch-finder-wrapper.sh`
-Runs Esri PatchFinder and extracts installed ArcGIS product or patch names from its interactive menu output. PatchFinder only reports installations for the user that owns the ArcGIS installation, so the wrapper runs as the detected `oats*` user by default or as the user supplied with `-u`.
+Runs Esri PatchFinder and extracts installed ArcGIS product or patch names from its interactive menu output. PatchFinder only reports installations for the user that owns the ArcGIS installation, so the wrapper runs as the current user by default or as the user supplied with `-u`.
 
 #### Requirements
 The script expects these tools and permissions to be available:
@@ -39,7 +39,7 @@ List installed ArcGIS patches (`-p`):
 List installed products and patches (`-c -p`) and specify the ArcGIS installation user (`-u <username>`):
 
 ```bash
-./patch-finder-wrapper.sh -c -p -u oatsuser
+./patch-finder-wrapper.sh -c -p -u arcgis
 ```
 
 Use a non-default PatchFinder path (`-f <path>`):
