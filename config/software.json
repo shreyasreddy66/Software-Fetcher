@@ -72,6 +72,24 @@
       "note": "Smartcard middleware distributed only through vendor/enterprise channels. No public download or version feed."
     },
     {
+      "id": "esri-patches-11.5",
+      "name": "Esri ArcGIS Patches (11.5)",
+      "enabled": true,
+      "source": "esri-patches",
+      "products": [
+        "ArcGIS Data Store",
+        "ArcGIS Enterprise",
+        "ArcGIS GeoEvent Server",
+        "ArcGIS Server",
+        "Portal for ArcGIS"
+      ],
+      "versions": ["11.5"],
+      "platform": "All",
+      "criticalOnly": false,
+      "alertOnFirstRun": false,
+      "note": "Detect-only. Alerts when Esri publishes a new patch (incl. QFE/patch-level) for these products. Feed: content.esri.com/patch_notification/patches.json. The bash scripts in scripts/ handle the actual Nexus sync."
+    },
+    {
       "id": "cloudwatch-agent",
       "name": "CloudWatch Agent",
       "enabled": true,

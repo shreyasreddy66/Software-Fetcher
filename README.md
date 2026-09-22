@@ -50,6 +50,7 @@ CRON/                         <- application code (this project)
       json-feed.js            <- version from a JSON API + templated URL
       scrape.js               <- version from an HTML page + templated URL
       sourceforge.js          <- SourceForge best_release.json resolver
+      esri-patches.js         <- Esri patch feed (detect new ArcGIS patches)
     destinations/             <- where downloaded installers are delivered
       index.js                <- dispatcher (ships one file to all destinations)
       folder.js               <- copy to a local/UNC folder
@@ -196,7 +197,7 @@ Per-software keys:
 | `id`           | Unique key used for version tracking (also the Nexus `app` folder). |
 | `name`         | Human-readable name (used in logs/alerts).                          |
 | `enabled`      | Set `false` to skip an entry (manual/detect entries still detect).  |
-| `source`       | `github`, `direct`, `json-feed`, `scrape`, `sourceforge`, or `manual`. |
+| `source`       | `github`, `direct`, `json-feed`, `scrape`, `sourceforge`, `esri-patches`, or `manual`. |
 | `mode`         | Optional override: `"download"` or `"detect"`. Defaults per source (see [Modes](#modes)). |
 | `note`         | Free text shown in status (e.g. why an item is manual).             |
 | `nexusApp`     | Folder name used under the download dir / Nexus prefix (defaults to `id`). |
@@ -388,6 +389,37 @@ Uses a project's `best_release.json` API, preferring the Windows release.
 
 - `project` — the SourceForge project slug
 - `versionRegex` — optional; defaults to the first `x.y[.z]` in the filename
+
+### `esri-patches`
+
+Reads Esri's public patch feed
+(`content.esri.com/patch_notification/patches.json`) and **alerts when a new
+patch is published** — including patch/QFE-level releases — for the configured
+products and ArcGIS versions. Detect-only: it never downloads (the bash scripts
+in `scripts/` handle the Nexus sync).
+
+```json
+{ "id": "esri-patches-11.5", "name": "Esri ArcGIS Patches (11.5)",
+  "enabled": true, "source": "esri-patches",
+  "products": ["ArcGIS Server", "Portal for ArcGIS", "ArcGIS Data Store",
+               "ArcGIS Enterprise", "ArcGIS GeoEvent Server"],
+  "versions": ["11.5"], "platform": "All", "criticalOnly": false,
+  "alertOnFirstRun": false }
+```
+
+- `products` — array (or comma-separated) matched against each patch's Products
+- `versions` — ArcGIS versions to track, e.g. `["11.5"]`
+- `platform` — `Linux` | `Windows` | `MacOS` | `All` (default `All`)
+- `criticalOnly` — `true` to alert only on patches flagged Critical
+- `alertOnFirstRun` — `false` (default) records the current patches as a
+  baseline silently, then alerts on genuinely new ones; `true` alerts on every
+  currently-published patch the first time too
+- `feedUrl` — optional override of the feed URL
+
+Unlike other sources, this tracks a **set** of patches (by `QFE_ID`) rather than
+a single version. Each run diffs against the patches already seen and raises one
+"update available" alert per new patch, with a link to the Esri patch page. In
+`--status` and the dashboard it shows the patch count and the latest patch.
 
 ### `manual`
 

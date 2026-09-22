@@ -17,6 +17,7 @@ const directSource = require("./sources/direct");
 const jsonFeedSource = require("./sources/json-feed");
 const scrapeSource = require("./sources/scrape");
 const sourceforgeSource = require("./sources/sourceforge");
+const esriPatchesSource = require("./sources/esri-patches");
 
 const SOURCES = {
   github: githubSource,
@@ -24,6 +25,7 @@ const SOURCES = {
   "json-feed": jsonFeedSource,
   scrape: scrapeSource,
   sourceforge: sourceforgeSource,
+  "esri-patches": esriPatchesSource,
 };
 
 // Project root is one level up from src/.
@@ -96,6 +98,7 @@ function resolveMode(entry) {
   if (entry.mode === "detect" || entry.mode === "download") return entry.mode;
   if (entry.source === "manual") return "detect";
   if (entry.source === "scrape") return "detect";
+  if (entry.source === "esri-patches") return "detect";
   return "download";
 }
 
@@ -108,6 +111,69 @@ function resolveMode(entry) {
  * (a nested source spec). For a normal source in detect mode, the entry's own
  * source fields are used directly.
  */
+/**
+ * Handle a "patch-set" resolution (e.g. Esri): the resolver returns a list of
+ * patches; we alert on patches we haven't seen before (by patch id).
+ *
+ * First run establishes a baseline WITHOUT alerting on the whole existing set
+ * (that would be noise). Set entry.alertOnFirstRun=true to alert on all
+ * currently-published patches the first time instead.
+ */
+function detectPatchSet(entry, resolved, currentState, report, nowIso) {
+  const patches = resolved.patches || [];
+  const prev = state.get(currentState, entry.id) || {};
+  const seen = new Set(prev.seenPatchIds || []);
+  const firstRun = !prev.seenPatchIds;
+
+  const newPatches = patches.filter((p) => !seen.has(p.id));
+
+  // Persist the full current set of ids + a summary.
+  state.update(currentState, entry.id, {
+    lastCheckedAt: nowIso,
+    detectOnly: true,
+    esriPatchSet: true,
+    note: entry.note || null,
+    patchCount: patches.length,
+    seenPatchIds: patches.map((p) => p.id),
+    latestPatch: patches[0]
+      ? { name: patches[0].name, qfeId: patches[0].qfeId, releaseDate: patches[0].releaseDate }
+      : null,
+    detectedVersion: `${patches.length} patch(es)`,
+    detectedAt: newPatches.length ? nowIso : prev.detectedAt || nowIso,
+  });
+  state.save(currentState);
+
+  logger.info(
+    `${entry.name}: ${patches.length} matching patch(es); ${newPatches.length} new` +
+      (firstRun ? " (first run — baseline)" : "")
+  );
+
+  const alertThese = firstRun && entry.alertOnFirstRun !== true ? [] : newPatches;
+
+  for (const p of alertThese) {
+    const label = `${p.name}${p.qfeId ? ` [${p.qfeId}]` : ""}${p.critical ? " (CRITICAL)" : ""}`;
+    report.available.push({
+      name: `${entry.name}: ${label}`,
+      version: `${p.version} · ${p.releaseDate || "date n/a"}`,
+      previousVersion: null,
+      note: `New Esri patch — ${p.products || entry.name}. Install manually / via the Esri patch sync.`,
+      link: p.url || (p.files && p.files[0]) || null,
+    });
+    alerter.alertVersionAvailable({
+      name: `${entry.name}: ${label}`,
+      version: p.releaseDate || p.version,
+      previousVersion: null,
+      note: "New Esri patch available.",
+    });
+  }
+
+  if (firstRun && alertThese.length === 0 && patches.length > 0) {
+    logger.info(
+      `${entry.name}: recorded ${patches.length} existing patch(es) as baseline (no alerts on first run).`
+    );
+  }
+}
+
 async function detectVersion(entry, currentState, report) {
   const nowIso = new Date().toISOString();
   const isManual = entry.source === "manual";
@@ -158,6 +224,14 @@ async function detectVersion(entry, currentState, report) {
       note: entry.note || null,
     });
     state.save(currentState);
+    return;
+  }
+
+  // Patch-set sources (e.g. Esri) return a LIST of patches rather than a single
+  // version. Diff against the patch ids we've already seen and alert on each
+  // NEW one — this is how patch/QFE-level releases get detected.
+  if (resolved.versionStrategy === "patch-set") {
+    detectPatchSet(entry, resolved, currentState, report, nowIso);
     return;
   }
 
@@ -432,6 +506,24 @@ function printStatus() {
   for (const entry of config.software || []) {
     const s = state.get(currentState, entry.id) || {};
     const mode = resolveMode(entry);
+
+    // Patch-set entries (Esri): show patch count + latest patch, not a single
+    // "update available" version (alerting is handled per-new-patch at run time).
+    if (mode === "detect" && s.esriPatchSet) {
+      console.log(`\n${entry.name} [${entry.id}]  (DETECT-ONLY · patch feed)`);
+      console.log(`  Source            : ${entry.source}`);
+      if (entry.note) console.log(`  Note              : ${entry.note}`);
+      console.log(`  Patches tracked   : ${s.patchCount != null ? s.patchCount : "unknown"}`);
+      if (s.latestPatch) {
+        console.log(
+          `  Latest patch      : ${s.latestPatch.name}` +
+            (s.latestPatch.qfeId ? ` [${s.latestPatch.qfeId}]` : "") +
+            (s.latestPatch.releaseDate ? ` (${s.latestPatch.releaseDate})` : "")
+        );
+      }
+      console.log(`  Last checked at   : ${s.lastCheckedAt || "-"}`);
+      continue;
+    }
 
     // Detect-only entries (manual OR detect-mode sources like scrape).
     if (mode === "detect") {
