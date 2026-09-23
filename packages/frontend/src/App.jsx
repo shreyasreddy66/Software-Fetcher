@@ -475,6 +475,26 @@ function Overview({ model, onRunCheck, run, setPage, onPurge, purge }) {
               {run.lastRun.error}
             </div>
           )}
+          {run.lastRun?.ok && run.lastRun.summary?.errorList?.length > 0 && (
+            <details style={{ marginTop: '8px' }}>
+              <summary className="text-button" style={{ cursor: 'pointer' }}>
+                <calcite-icon icon="exclamation-mark-triangle" scale="s" />
+                <span>{run.lastRun.summary.errors} error(s) in the last run</span>
+              </summary>
+              <ul className="activity-list" style={{ marginTop: '8px' }}>
+                {run.lastRun.summary.errorList.map((err, i) => (
+                  <li key={i}>
+                    <span className="activity-icon activity-icon--danger">
+                      <calcite-icon icon="x" scale="s" />
+                    </span>
+                    <span>
+                      <small>{err}</small>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          )}
           {model?.nexusRetention?.available && (
             <>
               <div className="section-heading" style={{ marginTop: '10px' }}>

@@ -278,6 +278,7 @@ function serve(port = 8787, host = "127.0.0.1") {
                 available: report.available.length,
                 upToDate: report.upToDate.length,
                 errors: report.errors.length,
+                errorList: report.errors.slice(0, 50),
               },
             };
           })
