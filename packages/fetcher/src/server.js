@@ -96,6 +96,17 @@ function buildModel() {
       }
     : { available: false };
 
+  // The destination types currently enabled in config. The Location column
+  // should only reflect these — not stale deliveries left in state from a
+  // previous run under a different destination setup.
+  const enabledDestTypes = new Set(
+    (config.destinations || [])
+      .filter((d) => d.enabled !== false)
+      .map((d) => d.type)
+  );
+  // If no destinations are configured at all, the fetcher defaults to folder.
+  if (enabledDestTypes.size === 0) enabledDestTypes.add("folder");
+
   const downloaded = [];
   const detect = [];
   const manual = [];
@@ -128,14 +139,20 @@ function buildModel() {
         note: entry.note || null,
       });
     } else {
-      const deliveries = s.deliveries || [];
+      // Only consider deliveries whose destination is CURRENTLY enabled, so the
+      // Location reflects the active config — not a stale delivery from a run
+      // under a different destination setup.
+      const deliveries = (s.deliveries || []).filter((d) => enabledDestTypes.has(d.type));
       // Prefer the Nexus delivery for display (clickable to the Nexus UI);
-      // fall back to a folder delivery, then the legacy filePath.
+      // fall back to a folder delivery, then any remaining enabled delivery.
       const nexusDelivery = deliveries.find((d) => d.type === "nexus");
       const folderDelivery = deliveries.find((d) => d.type === "folder");
       const chosen = nexusDelivery || folderDelivery || deliveries[0] || null;
 
-      let location = (chosen && chosen.location) || s.filePath || null;
+      // The legacy filePath is a folder location, so only use it when folder is enabled.
+      const legacyFolder = enabledDestTypes.has("folder") ? s.filePath || null : null;
+
+      let location = (chosen && chosen.location) || legacyFolder;
       let locationType = chosen ? chosen.type : location ? "folder" : null;
       let locationLink = null;
       if (nexusDelivery) {

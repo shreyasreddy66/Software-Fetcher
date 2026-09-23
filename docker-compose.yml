@@ -13,29 +13,35 @@ services:
     container_name: software-fetcher
     ports:
       - "8787:8787"
+    # Values below come from a local, UNTRACKED .env file in this directory
+    # (Docker Compose auto-reads it for ${VAR} substitution). Copy .env.example
+    # to .env and fill it in. Anything left unset falls back to empty, which
+    # keeps the feature off — so no secrets ever live in this committed file.
     environment:
       # --- Server ---
       HOST: 0.0.0.0
       PORT: "8787"
       # Cron schedule for the daily fetch (overrides config/software.json).
-      # SCHEDULE: "0 9 * * *"
+      SCHEDULE: "${SCHEDULE:-}"
 
       # --- Email (optional): run summaries are emailed when SMTP is set ---
-      # ALERT_EMAIL_TO: you@example.com
-      # ALERT_EMAIL_FROM: software-fetcher@example.com
-      # SMTP_HOST: smtp.yourcompany.com
-      # SMTP_PORT: "25"
-      # SMTP_SECURE: "false"
-      # SMTP_USER: ""
-      # SMTP_PASS: ""
+      ALERT_EMAIL_TO: "${ALERT_EMAIL_TO:-}"
+      ALERT_EMAIL_FROM: "${ALERT_EMAIL_FROM:-}"
+      SMTP_HOST: "${SMTP_HOST:-}"
+      SMTP_PORT: "${SMTP_PORT:-}"
+      SMTP_SECURE: "${SMTP_SECURE:-}"
+      SMTP_USER: "${SMTP_USER:-}"
+      SMTP_PASS: "${SMTP_PASS:-}"
 
       # --- Nexus (optional): also enable the nexus destination in config ---
-      # NEXUS_URL: https://nexus.example.com
-      # NEXUS_USERNAME: uploader
-      # NEXUS_PASSWORD: your-password-or-token
+      # From a container, a Nexus on your host is http://host.docker.internal:PORT
+      # (NOT localhost, which is the container itself).
+      NEXUS_URL: "${NEXUS_URL:-}"
+      NEXUS_USERNAME: "${NEXUS_USERNAME:-}"
+      NEXUS_PASSWORD: "${NEXUS_PASSWORD:-}"
 
       # --- Download dir override (default: the mounted downloads volume) ---
-      # DOWNLOAD_DIR: /app/packages/fetcher/downloads
+      DOWNLOAD_DIR: "${DOWNLOAD_DIR:-}"
     volumes:
       # Persist tracked versions, downloaded installers, and logs across restarts.
       - sf-state:/app/packages/fetcher/state
