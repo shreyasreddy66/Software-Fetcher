@@ -455,10 +455,48 @@ async function processEntry(entry, config, currentState, report) {
   state.save(currentState);
 }
 
+// Single in-process run lock. Only one fetch cycle may run at a time, no matter
+// how it's triggered (the scheduler, a UI "Run check now", or --once). Without
+// this, two overlapping cycles stage the same asset into the shared staging dir
+// and collide on the .part -> final rename (ENOENT).
+let runInProgress = false;
+
+/** True while a fetch cycle is running. Used by the API to reject overlaps. */
+function isRunning() {
+  return runInProgress;
+}
+
 /**
  * Run one full check cycle across all enabled software entries.
+ *
+ * Guarded by a single run lock: if a cycle is already running, this returns a
+ * sentinel report ({ skipped: true }) instead of starting a second, overlapping
+ * cycle. Callers that care can check `report.skipped`.
  */
 async function runOnce() {
+  if (runInProgress) {
+    logger.warn("A fetch cycle is already running; skipping this trigger.");
+    return {
+      skipped: true,
+      startedAt: new Date().toISOString(),
+      downloaded: [],
+      available: [],
+      upToDate: [],
+      errors: [],
+    };
+  }
+  runInProgress = true;
+  try {
+    return await runCycle();
+  } finally {
+    runInProgress = false;
+  }
+}
+
+/**
+ * The actual cycle body (always invoked through runOnce's lock).
+ */
+async function runCycle() {
   logger.info("=== Software fetch cycle started ===");
   const config = loadConfig();
   const currentState = state.load();
@@ -623,4 +661,4 @@ function printStatus() {
   console.log("");
 }
 
-module.exports = { runOnce, purgeOnce, printStatus, loadConfig };
+module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning };

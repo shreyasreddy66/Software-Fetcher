@@ -1,0 +1,32 @@
+# Dependencies (reinstalled inside the image)
+node_modules
+packages/*/node_modules
+
+# Frontend build output (rebuilt in the image's build stage)
+packages/frontend/dist
+
+# Secrets & environment (provide via env vars / compose, never bake in)
+.env
+packages/*/.env
+*.env
+
+# Runtime data (persisted via volumes, not baked into the image)
+packages/fetcher/state
+packages/fetcher/downloads
+packages/fetcher/logs
+logs
+state
+downloads
+*.log
+
+# Local-only Nexus test tooling (production uses your own Nexus)
+packages/fetcher/scripts/nexus
+
+# VCS / tooling / docs noise
+.git
+.gitignore
+.github
+Dockerfile
+.dockerignore
+docker-compose.yml
+README.md

@@ -28,9 +28,54 @@ function parseArgs(argv) {
     dryRun: args.includes("--dry-run"),
     port: (() => {
       const i = args.indexOf("--port");
-      return i !== -1 && args[i + 1] ? parseInt(args[i + 1], 10) : null;
+      if (i !== -1 && args[i + 1]) return parseInt(args[i + 1], 10);
+      return process.env.PORT ? parseInt(process.env.PORT, 10) : null;
+    })(),
+    host: (() => {
+      const i = args.indexOf("--host");
+      if (i !== -1 && args[i + 1]) return args[i + 1];
+      return process.env.HOST || null;
     })(),
   };
+}
+
+/**
+ * Schedule the daily fetch via node-cron. Runs one cycle immediately, then on
+ * the configured schedule. Exits the process on a fatal scheduling error.
+ * Shared by --daemon and the combined serve+scheduler (container) mode.
+ */
+async function startScheduler(runInitialCycle = true) {
+  const config = fetcher.loadConfig();
+  const schedule = process.env.SCHEDULE || config.schedule || "0 9 * * *";
+
+  logger.info(`Scheduler enabled. Daily schedule: "${schedule}"`);
+
+  if (runInitialCycle) {
+    await fetcher.runOnce();
+  }
+
+  if (!cron) {
+    logger.error(
+      "node-cron is not installed, cannot schedule. Run `npm install` first, " +
+        "or use --once with an external scheduler."
+    );
+    process.exit(1);
+  }
+
+  if (!cron.validate(schedule)) {
+    logger.error(`Invalid cron schedule "${schedule}". Exiting.`);
+    process.exit(1);
+  }
+
+  cron.schedule(schedule, async () => {
+    try {
+      await fetcher.runOnce();
+    } catch (err) {
+      logger.error(`Scheduled run failed: ${err.message}`);
+    }
+  });
+
+  logger.info("Scheduler active. Process will keep running. Press Ctrl+C to stop.");
 }
 
 /**
@@ -64,11 +109,24 @@ async function main() {
     process.exit(result.sent ? 0 : 1);
   }
 
-  // Web dashboard: start an HTTP server and keep running.
+  // Serve the UI + JSON API, and (with --daemon) also run the scheduler in the
+  // same process. This combined mode is what the Docker container runs so a
+  // single container gives you both the dashboard and the daily fetch.
   if (opts.serve) {
     const server = require("./server");
-    server.serve(opts.port || 8787);
-    return; // keep the event loop alive
+    const port = opts.port || 8787;
+    // Default to 0.0.0.0 when a host is given (e.g. containers); else localhost.
+    const host = opts.host || "127.0.0.1";
+    server.serve(port, host);
+
+    if (opts.daemon) {
+      // Start the scheduler alongside the server. Don't block the server on the
+      // initial cycle — kick it off in the background so the UI is up promptly.
+      startScheduler(true).catch((err) => {
+        logger.error(`Scheduler failed to start: ${err.message}`);
+      });
+    }
+    return; // keep the event loop alive (server + optional cron)
   }
 
   // Status report only.
@@ -84,38 +142,10 @@ async function main() {
     process.exit(hadError ? 1 : 0);
   }
 
-  // Daemon mode: run immediately, then schedule daily via cron.
+  // Daemon mode (no UI): run immediately, then schedule daily via cron.
   if (opts.daemon) {
-    const config = fetcher.loadConfig();
-    const schedule = config.schedule || "0 9 * * *";
-
-    logger.info(`Starting in daemon mode. Daily schedule: "${schedule}"`);
-
-    // Run an initial cycle at startup.
-    await fetcher.runOnce();
-
-    if (!cron) {
-      logger.error(
-        "node-cron is not installed, cannot schedule. Run `npm install` first, " +
-          "or use --once with an external scheduler (Windows Task Scheduler)."
-      );
-      process.exit(1);
-    }
-
-    if (!cron.validate(schedule)) {
-      logger.error(`Invalid cron schedule "${schedule}". Exiting.`);
-      process.exit(1);
-    }
-
-    cron.schedule(schedule, async () => {
-      try {
-        await fetcher.runOnce();
-      } catch (err) {
-        logger.error(`Scheduled run failed: ${err.message}`);
-      }
-    });
-
-    logger.info("Scheduler active. Process will keep running. Press Ctrl+C to stop.");
+    logger.info("Starting in daemon mode (scheduler only, no UI).");
+    await startScheduler(true);
     return; // keep the event loop alive via the cron task
   }
 

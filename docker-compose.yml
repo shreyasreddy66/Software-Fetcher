@@ -1,0 +1,49 @@
+# Software Fetcher — single container that serves the React UI + JSON API and
+# runs the daily scheduler.
+#
+#   docker compose up -d --build      # build + start
+#   docker compose logs -f            # watch the scheduler / fetches
+#   docker compose down               # stop (named volumes persist data)
+#
+# Open the dashboard at http://localhost:8787
+services:
+  software-fetcher:
+    build: .
+    image: software-fetcher
+    container_name: software-fetcher
+    ports:
+      - "8787:8787"
+    environment:
+      # --- Server ---
+      HOST: 0.0.0.0
+      PORT: "8787"
+      # Cron schedule for the daily fetch (overrides config/software.json).
+      # SCHEDULE: "0 9 * * *"
+
+      # --- Email (optional): run summaries are emailed when SMTP is set ---
+      # ALERT_EMAIL_TO: you@example.com
+      # ALERT_EMAIL_FROM: software-fetcher@example.com
+      # SMTP_HOST: smtp.yourcompany.com
+      # SMTP_PORT: "25"
+      # SMTP_SECURE: "false"
+      # SMTP_USER: ""
+      # SMTP_PASS: ""
+
+      # --- Nexus (optional): also enable the nexus destination in config ---
+      # NEXUS_URL: https://nexus.example.com
+      # NEXUS_USERNAME: uploader
+      # NEXUS_PASSWORD: your-password-or-token
+
+      # --- Download dir override (default: the mounted downloads volume) ---
+      # DOWNLOAD_DIR: /app/packages/fetcher/downloads
+    volumes:
+      # Persist tracked versions, downloaded installers, and logs across restarts.
+      - sf-state:/app/packages/fetcher/state
+      - sf-downloads:/app/packages/fetcher/downloads
+      - sf-logs:/app/packages/fetcher/logs
+    restart: unless-stopped
+
+volumes:
+  sf-state:
+  sf-downloads:
+  sf-logs:

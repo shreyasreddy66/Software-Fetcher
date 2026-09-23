@@ -4,6 +4,7 @@ const fs = require("fs");
 const path = require("path");
 const https = require("https");
 const http = require("http");
+const crypto = require("crypto");
 
 /**
  * Download a file to a destination path, following redirects.
@@ -99,20 +100,35 @@ const STAGING_DIR = path.join(__dirname, "..", "state", "staging");
  * @returns {Promise<{stagedPath: string, bytes: number}>}
  */
 async function stageAsset(assetName, downloadUrl) {
-  if (!fs.existsSync(STAGING_DIR)) {
-    fs.mkdirSync(STAGING_DIR, { recursive: true });
-  }
-  const stagedPath = path.join(STAGING_DIR, assetName);
+  // Each download gets its OWN unique subdirectory under staging. This makes
+  // concurrent stages of the same asset impossible to collide (each has its own
+  // <asset> and <asset>.part), even if two fetch cycles ever overlap — the
+  // .part -> final rename can never race another cycle's file.
+  const unique = `${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}`;
+  const stageDir = path.join(STAGING_DIR, unique);
+  fs.mkdirSync(stageDir, { recursive: true });
+
+  const stagedPath = path.join(stageDir, assetName);
   const result = await downloadFile(downloadUrl, stagedPath);
   return { stagedPath, bytes: result.bytes };
 }
 
 /**
- * Remove a staged file (best effort; ignores errors).
+ * Remove a staged file and its unique staging subdirectory (best effort;
+ * ignores errors). Falls back to just unlinking the file if it isn't in a
+ * dedicated subdir (e.g. legacy paths).
  */
 function cleanupStaged(stagedPath) {
   try {
-    if (stagedPath && fs.existsSync(stagedPath)) fs.unlinkSync(stagedPath);
+    if (!stagedPath) return;
+    const dir = path.dirname(stagedPath);
+    // Only remove the parent dir when it's a unique staging subdir (i.e. a
+    // direct child of STAGING_DIR), never STAGING_DIR itself.
+    if (path.dirname(dir) === STAGING_DIR && dir !== STAGING_DIR) {
+      fs.rmSync(dir, { recursive: true, force: true });
+    } else if (fs.existsSync(stagedPath)) {
+      fs.unlinkSync(stagedPath);
+    }
   } catch (_) {
     /* ignore */
   }

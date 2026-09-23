@@ -593,6 +593,15 @@ export default function App() {
 
   const pollTimer = useRef(null);
   const purgeTimer = useRef(null);
+  // True only while THIS browser initiated the in-progress run, so we show the
+  // "complete" notice for a user click but stay quiet for a scheduler-driven
+  // cycle we're merely observing.
+  const runStartedByUi = useRef(false);
+  const purgeStartedByUi = useRef(false);
+  // Refs to the latest poll fns, so the mount effect can start polling without
+  // depending on their identity (they're defined later in the component).
+  const pollRunRef = useRef(null);
+  const pollPurgeRef = useRef(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -618,11 +627,20 @@ export default function App() {
 
   useEffect(() => {
     refresh();
+    // On load, reflect any in-progress cycle (e.g. the scheduler's startup run)
+    // AND start polling so the spinner clears when it finishes — otherwise the
+    // button would show "in progress" forever.
     getRunStatus()
-      .then((status) => setRun(status))
+      .then((status) => {
+        setRun(status);
+        if (status.running) pollRunRef.current?.();
+      })
       .catch(() => {});
     getPurgeStatus()
-      .then((status) => setPurge(status))
+      .then((status) => {
+        setPurge(status);
+        if (status.purging) pollPurgeRef.current?.();
+      })
       .catch(() => {});
   }, [refresh]);
 
@@ -650,20 +668,29 @@ export default function App() {
         const status = await getRunStatus();
         setRun(status);
         if (!status.running) {
+          // The cycle finished (whether ours or the background scheduler's).
+          // Always stop polling and clear the spinner; only announce a result
+          // for a run this browser started.
           stopPolling();
-          if (status.lastRun?.ok) {
-            const summary = status.lastRun.summary;
-            setNotice({
-              tone: 'success',
-              message: `Check complete: ${summary.downloaded} downloaded, ${summary.available} available, ${summary.errors} error(s).`,
-            });
-            refresh();
-          } else if (status.lastRun) {
-            setNotice({ tone: 'error', message: `Run failed: ${status.lastRun.error ?? 'unknown error'}` });
+          const uiRun = runStartedByUi.current;
+          runStartedByUi.current = false;
+          if (uiRun) {
+            if (status.lastRun?.ok) {
+              const summary = status.lastRun.summary;
+              setNotice({
+                tone: 'success',
+                message: `Check complete: ${summary.downloaded} downloaded, ${summary.available} available, ${summary.errors} error(s).`,
+              });
+            } else if (status.lastRun) {
+              setNotice({ tone: 'error', message: `Run failed: ${status.lastRun.error ?? 'unknown error'}` });
+            }
           }
+          // Refresh the data either way — a scheduler cycle may have changed it.
+          refresh();
         }
       } catch {
         stopPolling();
+        runStartedByUi.current = false;
         setRun((current) => ({ ...current, running: false }));
         setNotice({ tone: 'error', message: 'Lost connection while polling the fetch cycle.' });
       }
@@ -675,13 +702,17 @@ export default function App() {
     setRun((current) => ({ ...current, running: true }));
     try {
       await triggerRun();
+      runStartedByUi.current = true; // our click started this run
       pollRun();
     } catch (error) {
-      setRun((current) => ({ ...current, running: false }));
       if (error.status === 409) {
+        // Something else (the scheduler, or another tab) is already running.
+        // Don't claim this as our run; just observe until it finishes.
         setNotice({ tone: 'error', message: 'A check is already in progress.' });
+        setRun((current) => ({ ...current, running: true }));
         pollRun();
       } else {
+        setRun((current) => ({ ...current, running: false }));
         setNotice({ tone: 'error', message: `Could not start the check: ${error.message}` });
       }
     }
@@ -695,25 +726,30 @@ export default function App() {
         setPurge(status);
         if (!status.purging) {
           stopPurgePolling();
+          const uiPurge = purgeStartedByUi.current;
+          purgeStartedByUi.current = false;
           const last = status.lastPurge;
-          if (last?.ok) {
-            const verb = last.dryRun ? 'Preview' : 'Purge';
-            if (last.noop) {
-              setNotice({ tone: 'success', message: `${verb} complete: nothing to purge.` });
-            } else {
-              const s = last.summary;
-              setNotice({
-                tone: 'success',
-                message: `${verb} complete: ${last.dryRun ? 'would delete' : 'deleted'} ${s.deleted}, kept ${s.kept}, ${s.errors} error(s).`,
-              });
-              if (!last.dryRun) refresh();
+          if (uiPurge) {
+            if (last?.ok) {
+              const verb = last.dryRun ? 'Preview' : 'Purge';
+              if (last.noop) {
+                setNotice({ tone: 'success', message: `${verb} complete: nothing to purge.` });
+              } else {
+                const s = last.summary;
+                setNotice({
+                  tone: 'success',
+                  message: `${verb} complete: ${last.dryRun ? 'would delete' : 'deleted'} ${s.deleted}, kept ${s.kept}, ${s.errors} error(s).`,
+                });
+                if (!last.dryRun) refresh();
+              }
+            } else if (last) {
+              setNotice({ tone: 'error', message: `Purge failed: ${last.error ?? 'unknown error'}` });
             }
-          } else if (last) {
-            setNotice({ tone: 'error', message: `Purge failed: ${last.error ?? 'unknown error'}` });
           }
         }
       } catch {
         stopPurgePolling();
+        purgeStartedByUi.current = false;
         setPurge((current) => ({ ...current, running: false }));
         setNotice({ tone: 'error', message: 'Lost connection while polling the purge.' });
       }
@@ -726,19 +762,28 @@ export default function App() {
       setPurge((current) => ({ ...current, running: true }));
       try {
         await triggerPurge({ dryRun });
+        purgeStartedByUi.current = true; // our click started this purge
         pollPurge();
       } catch (error) {
-        setPurge((current) => ({ ...current, running: false }));
         if (error.status === 409) {
           setNotice({ tone: 'error', message: 'A purge is already in progress.' });
+          setPurge((current) => ({ ...current, running: true }));
           pollPurge();
         } else {
+          setPurge((current) => ({ ...current, running: false }));
           setNotice({ tone: 'error', message: `Could not start the purge: ${error.message}` });
         }
       }
     },
     [pollPurge],
   );
+
+  // Keep refs to the latest poll fns so the mount effect can start polling an
+  // already-in-progress cycle without depending on their identity.
+  useEffect(() => {
+    pollRunRef.current = pollRun;
+    pollPurgeRef.current = pollPurge;
+  }, [pollRun, pollPurge]);
 
   const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0 };
 

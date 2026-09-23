@@ -169,6 +169,63 @@ npm run daemon
 
 
 
+## Docker
+
+The whole app runs as a **single container**: the backend serves the built
+React UI **and** the JSON API on one port (8787) **and** runs the daily
+scheduler in the same process. No separate frontend server or dev proxy is
+needed in production.
+
+### Quick start (compose)
+
+```powershell
+docker compose up -d --build     # build the image and start the container
+docker compose logs -f           # watch the scheduler run its fetch cycles
+```
+
+Then open the dashboard at **http://localhost:8787**. Stop with
+`docker compose down` (the named volumes keep your data).
+
+### Or plain docker
+
+```powershell
+docker build -t software-fetcher .
+docker run -d -p 8787:8787 `
+  -v sf-state:/app/packages/fetcher/state `
+  -v sf-downloads:/app/packages/fetcher/downloads `
+  -v sf-logs:/app/packages/fetcher/logs `
+  --name software-fetcher software-fetcher
+```
+
+### What the container does
+
+- Serves the dashboard + API at `http://localhost:8787` (UI at `/`, API at `/api/*`).
+- Runs a fetch cycle **on startup**, then daily on the configured schedule.
+- Writes downloaded installers, tracked-version state, and logs to the mounted
+  volumes so they **persist across restarts and image rebuilds**.
+
+### Configuration (environment variables)
+
+Everything is configured via env vars (add them under `environment:` in
+`docker-compose.yml`, or `-e KEY=value` with `docker run`). No secrets are baked
+into the image.
+
+| Variable | Purpose |
+| --- | --- |
+| `PORT` | Port to serve on (default `8787`). |
+| `HOST` | Bind address (default `0.0.0.0` in the image, so it's reachable). |
+| `SCHEDULE` | Cron expression for the daily fetch; overrides `config/software.json` (default `0 9 * * *`). |
+| `DOWNLOAD_DIR` | Override the download folder (defaults to the mounted `downloads` volume). |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM` | Email the run summary (see [Email summary](#email-summary)). |
+| `NEXUS_URL`, `NEXUS_USERNAME`, `NEXUS_PASSWORD` | Publish installers to **your** Nexus (also enable the `nexus` destination in `config/software.json`). |
+
+To change **which software** is tracked or the **destinations**, edit
+`packages/fetcher/config/software.json` and rebuild (`docker compose up -d --build`),
+or mount your own config over `/app/packages/fetcher/config/software.json`.
+
+> Note: desktop notifications (`node-notifier`) are a no-op in a container —
+> alerts still go to the logs and, if SMTP is configured, email.
+
 ## Daily schedule (the "cron job")
 
 There are two ways to run it once a day:
