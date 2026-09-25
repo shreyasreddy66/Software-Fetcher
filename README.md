@@ -816,6 +816,21 @@ auth and overrides nothing you've exported.
   and betas are excluded.
 - **direct**: the vendor's stable/GA URL by definition.
 
+## SPOCC dependency audit
+
+The fetcher can audit the software it delivers to **Nexus** against **SPOCC**
+(the NGA software-approval system) and show each item's approval status —
+approved / disapproved, its SWID, and when the audit last ran — on a dedicated
+**SPOCC Audit** page in the dashboard. It runs automatically after each daily
+fetch cycle and can also be triggered on demand.
+
+It uses the `@Enterprise-GIS/spocc-check` npm package and defaults to
+**simulated mode** (canned data, no token, no network), since the real SPOCC API
+is only reachable from SBU or GitLab pipelines.
+
+See **[docs/SPOCC-AUDIT.md](docs/SPOCC-AUDIT.md)** for setup (npm registry +
+token, per-app SWIDs), simulated vs. live mode, the API, and troubleshooting.
+
 ## Notes
 
 - **Stable only:** each source targets the vendor's stable channel; see

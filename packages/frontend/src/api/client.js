@@ -74,3 +74,18 @@ export function triggerPurge({ dryRun = false, ...options } = {}) {
 export function getPurgeStatus(options) {
   return requestJson('/api/purge-status', options);
 }
+
+// POST to trigger a SPOCC dependency audit over the Nexus-delivered software.
+// Returns 202 when started, or 409 when an audit is already running.
+export function triggerSpoccAudit(options) {
+  return requestJson('/api/spocc/run', {
+    ...options,
+    method: 'POST',
+  });
+}
+
+// GET whether an audit is running plus the last result:
+// { auditing, lastAudit: { startedAt, finishedAt, ok, summary: { audited, approved, disapproved, simulated, note }, error } }.
+export function getSpoccStatus(options) {
+  return requestJson('/api/spocc-status', options);
+}

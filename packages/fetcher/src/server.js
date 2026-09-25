@@ -5,6 +5,7 @@ const fs = require("fs");
 const path = require("path");
 const fetcher = require("./fetcher");
 const state = require("./state");
+const spoccAudit = require("./spocc-audit");
 
 // The built React UI lives in packages/frontend/dist. server.js is at
 // packages/fetcher/src, so dist is ../../frontend/dist from here.
@@ -186,6 +187,17 @@ function buildModel() {
   detect.sort(collator);
   manual.sort(collator);
 
+  // SPOCC dependency audit results (the last audit run over Nexus-delivered
+  // software). Null apps/lastRunAt until the first audit has run.
+  const audit = spoccAudit.loadAudit();
+  const spocc = {
+    available: true,
+    lastRunAt: audit ? audit.lastRunAt : null,
+    simulated: audit ? audit.simulated !== false : true,
+    note: audit ? audit.note || null : null,
+    apps: audit ? audit.apps || [] : [],
+  };
+
   return {
     generatedAt: new Date().toISOString(),
     destinations: require("./destinations").describe(config),
@@ -193,8 +205,10 @@ function buildModel() {
       downloaded: downloaded.length,
       detect: detect.length,
       manual: manual.length,
+      spocc: spocc.apps.length,
     },
     nexusRetention,
+    spocc,
     downloaded,
     detect,
     manual,
@@ -247,6 +261,10 @@ function serve(port = 8787, host = "127.0.0.1") {
   // Same guard for the Nexus retention purge.
   let purging = false;
   let lastPurge = null; // { startedAt, finishedAt, ok, dryRun, summary, error }
+
+  // Same guard for the SPOCC dependency audit.
+  let auditing = false;
+  let lastAudit = null; // { startedAt, finishedAt, ok, summary, error }
 
   // Summarize purgeOnce()'s per-destination results into UI-friendly totals.
   function summarizePurge(results) {
@@ -353,6 +371,49 @@ function serve(port = 8787, host = "127.0.0.1") {
         return sendJson(res, 200, { purging, lastPurge });
       }
 
+      // Trigger a SPOCC dependency audit (one at a time). Rejected if an audit
+      // is already running from ANY trigger (this UI or the scheduler cycle),
+      // using the audit module's shared lock, not just this server's flag.
+      if (req.url === "/api/spocc/run" && req.method === "POST") {
+        if (auditing || spoccAudit.isAuditing()) {
+          return sendJson(res, 409, { auditing: true, message: "An audit is already in progress." });
+        }
+        auditing = true;
+        const startedAt = new Date().toISOString();
+        logger.info("Dashboard: manual SPOCC audit triggered.");
+        spoccAudit
+          .runAudit()
+          .then((result) => {
+            const apps = result.apps || [];
+            lastAudit = {
+              startedAt,
+              finishedAt: new Date().toISOString(),
+              ok: true,
+              summary: {
+                audited: apps.length,
+                approved: apps.filter((a) => a.approvalStatus === "approved").length,
+                disapproved: apps.filter((a) => a.approvalStatus === "disapproved").length,
+                simulated: result.simulated !== false,
+                note: result.note || null,
+              },
+            };
+          })
+          .catch((err) => {
+            lastAudit = { startedAt, finishedAt: new Date().toISOString(), ok: false, error: err.message };
+            logger.error(`Dashboard SPOCC audit failed: ${err.message}`);
+          })
+          .finally(() => {
+            auditing = false;
+          });
+        return sendJson(res, 202, { started: true, startedAt });
+      }
+
+      // Poll whether an audit is in progress + the last result. `auditing`
+      // reflects an audit triggered from ANY source (this UI or a fetch cycle).
+      if (req.url === "/api/spocc-status") {
+        return sendJson(res, 200, { auditing: auditing || spoccAudit.isAuditing(), lastAudit });
+      }
+
       if (req.url === "/api/status") {
         return sendJson(res, 200, buildModel());
       }
@@ -379,7 +440,15 @@ function serve(port = 8787, host = "127.0.0.1") {
           service: "software-fetcher-api",
           message:
             "JSON API for the Software Fetcher. The UI is not built here — run `npm run dev` (React dev server proxies /api to this server), or `npm run build:ui` to bundle the UI so this server can serve it.",
-          endpoints: ["/api/status", "/api/run", "/api/run-status", "/api/purge", "/api/purge-status"],
+          endpoints: [
+            "/api/status",
+            "/api/run",
+            "/api/run-status",
+            "/api/purge",
+            "/api/purge-status",
+            "/api/spocc/run",
+            "/api/spocc-status",
+          ],
         });
       }
 

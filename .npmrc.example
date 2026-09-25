@@ -1,0 +1,34 @@
+# npm registry configuration template for the private @Enterprise-GIS packages
+# used by the SPOCC audit feature (e.g. @Enterprise-GIS/spocc-check), hosted in
+# the GitLab package registry.
+#
+# Copy this file to `.npmrc` (which is gitignored) and adjust as needed:
+#
+#   cp .npmrc.example .npmrc      # macOS/Linux
+#   Copy-Item .npmrc.example .npmrc   # PowerShell
+#
+# The auth token is NOT stored here. npm expands ${NPM_TOKEN} at install time,
+# so set that env var first (a GitLab personal/group/deploy token with at least
+# the `read_package_registry` scope for the Enterprise-GIS group):
+#
+#   PowerShell (persistent):  setx NPM_TOKEN "<your-gitlab-token>"   (reopen the shell)
+#   PowerShell (this shell):  $env:NPM_TOKEN = "<your-gitlab-token>"
+#   bash/zsh:                 export NPM_TOKEN="<your-gitlab-token>"
+
+# Route the @Enterprise-GIS scope to the GitLab npm registry.
+@Enterprise-GIS:registry=https://gitlab.dso.xc.nga.mil/api/v4/packages/npm/
+
+# Authenticate to that registry using the NPM_TOKEN env var.
+//gitlab.dso.xc.nga.mil/api/v4/packages/npm/:_authToken=${NPM_TOKEN}
+
+# ---------------------------------------------------------------------------
+# OPTIONAL, INSECURE LOCAL WORKAROUND: disable TLS certificate verification.
+# The GitLab instance uses an internal/self-signed CA that Node/npm does not
+# trust by default, which makes `npm install` fail with SELF_SIGNED_CERT_IN_CHAIN.
+# Uncommenting the line below turns off cert checking for npm, which makes
+# installs vulnerable to interception. Prefer trusting the internal CA instead:
+#   setx NODE_EXTRA_CA_CERTS "C:\path\to\your-ca-chain.pem"
+# or add a `cafile=C:\path\to\your-ca-chain.pem` line here. Only enable the
+# workaround if you cannot obtain the CA chain.
+# ---------------------------------------------------------------------------
+# strict-ssl=false

@@ -105,7 +105,9 @@
       "source": "direct",
       "nexusApp": "aws-cli",
       "url": "https://awscli.amazonaws.com/AWSCLIV2.msi",
-      "assetName": "AWSCLIV2.msi"
+      "assetName": "AWSCLIV2.msi",
+      "swid": "7701",
+      "_swidComment": "DEMO swid: maps to SPOCC's simulated Express data (approved+disapproved versions) so the audit shows real statuses locally. Replace with this app's real SPOCC swid before running against the live SPOCC API in SBU/GitLab."
     },
     {
       "id": "esri-patches-11.5",
@@ -187,7 +189,9 @@
       "source": "direct",
       "nexusApp": "google-chrome",
       "url": "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi",
-      "assetName": "googlechromestandaloneenterprise64.msi"
+      "assetName": "googlechromestandaloneenterprise64.msi",
+      "swid": "17701",
+      "_swidComment": "DEMO swid: maps to SPOCC's simulated cellranger data. Replace with Chrome's real SPOCC swid before running against the live SPOCC API."
     },
     {
       "id": "temurin-jre-8",
@@ -320,7 +324,9 @@
       "source": "direct",
       "nexusApp": "vscode",
       "url": "https://update.code.visualstudio.com/latest/win32-x64/stable",
-      "assetName": "VSCodeSetup-x64.exe"
+      "assetName": "VSCodeSetup-x64.exe",
+      "swid": "27701",
+      "_swidComment": "DEMO swid: maps to SPOCC's simulated RedisInsight data. Replace with VS Code's real SPOCC swid before running against the live SPOCC API."
     },
     {
       "id": "nodejs",

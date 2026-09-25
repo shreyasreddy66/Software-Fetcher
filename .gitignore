@@ -5,6 +5,10 @@ node_modules/
 .env
 packages/*/.env
 
+# npm registry config: may contain an auth token and/or a local `strict-ssl=false`
+# TLS workaround, so keep it out of git. Copy .npmrc.example to .npmrc locally.
+.npmrc
+
 # Runtime data — generated inside each package
 logs/
 state/

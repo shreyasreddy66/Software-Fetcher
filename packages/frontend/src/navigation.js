@@ -5,6 +5,7 @@ export const navigationItems = [
   { id: 'downloaded', label: 'Auto-downloaded', icon: 'download-to' },
   { id: 'detect', label: 'Detect-only', icon: 'search' },
   { id: 'manual', label: 'Manual', icon: 'lock' },
+  { id: 'spocc', label: 'SPOCC Audit', icon: 'shield' },
 ];
 
 export const pageDetails = {
@@ -12,4 +13,5 @@ export const pageDetails = {
   downloaded: ['Auto-downloaded software', 'Installers fetched automatically and delivered to their destinations'],
   detect: ['Detect-only software', 'A new version is reported so you can grab it — never downloaded automatically'],
   manual: ['Manual software', "Licensed or blocked installers — obtained by hand, detected where a feed exists"],
+  spocc: ['SPOCC dependency audit', 'Approval status of the software delivered to Nexus, checked against SPOCC'],
 };

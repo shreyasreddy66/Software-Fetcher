@@ -30,6 +30,7 @@
     "node": ">=20"
   },
   "dependencies": {
+    "@Enterprise-GIS/spocc-check": "^1.1.4",
     "node-cron": "^3.0.3",
     "node-notifier": "^10.0.1",
     "nodemailer": "^10.0.10"

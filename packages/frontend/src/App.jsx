@@ -3,9 +3,11 @@ import { navigationItems, pageDetails } from './navigation.js';
 import {
   getPurgeStatus,
   getRunStatus,
+  getSpoccStatus,
   getStatus,
   triggerPurge,
   triggerRun,
+  triggerSpoccAudit,
 } from './api/client.js';
 
 const THEME_STORAGE_KEY = 'software-fetcher-theme';
@@ -336,6 +338,158 @@ function Manual({ rows }) {
   );
 }
 
+// Map a SPOCC approval status to a StatusBadge visual state + label.
+function spoccBadge(status) {
+  switch (status) {
+    case 'approved':
+      return { state: 'ready', label: 'approved' };
+    case 'disapproved':
+      return { state: 'danger', label: 'disapproved' };
+    case 'This version not found':
+      return { state: 'update', label: 'version not found' };
+    case 'No known swid':
+      return { state: 'neutral', label: 'no SWID' };
+    case 'SPOCC request failed':
+      return { state: 'danger', label: 'request failed' };
+    default:
+      return { state: 'neutral', label: status || 'unknown' };
+  }
+}
+
+function SpoccAudit({ rows, meta, audit, onRunAudit }) {
+  const auditing = audit?.auditing;
+  const lastRunAt = meta?.lastRunAt ?? null;
+  const simulated = meta?.simulated !== false;
+  const note = meta?.note ?? null;
+
+  const approved = rows.filter((r) => r.approvalStatus === 'approved').length;
+  const disapproved = rows.filter((r) => r.approvalStatus === 'disapproved').length;
+
+  return (
+    <section className="surface">
+      <div className="section-heading">
+        <div>
+          <span className="eyebrow">Software approval</span>
+          <h2>SPOCC dependency audit</h2>
+        </div>
+        <calcite-button
+          appearance="solid"
+          icon-start="refresh"
+          scale="s"
+          loading={auditing || undefined}
+          disabled={auditing || undefined}
+          onClick={onRunAudit}
+        >
+          Run audit now
+        </calcite-button>
+      </div>
+
+      <dl className="detail-list">
+        <div>
+          <dt>Last audit</dt>
+          <dd>{lastRunAt ? formatTime(lastRunAt) : 'Not run yet'}</dd>
+        </div>
+        <div>
+          <dt>Result</dt>
+          <dd>
+            {rows.length
+              ? `${rows.length} audited · ${approved} approved · ${disapproved} disapproved`
+              : '—'}
+          </dd>
+        </div>
+        <div>
+          <dt>Mode</dt>
+          <dd>{simulated ? 'Simulated (canned SPOCC data)' : 'Live SPOCC API'}</dd>
+        </div>
+      </dl>
+
+      {simulated && (
+        <p className="quiet-note">
+          Running in simulated mode — approval results come from SPOCC's built-in sample data, not
+          the live SPOCC system. Set real per-app SWIDs in <span className="mono">config/software.json</span>{' '}
+          and run with SPOCC access (SBU / GitLab) for authoritative results.
+        </p>
+      )}
+
+      {note && (
+        <div className="inline-error">
+          <calcite-icon icon="information" scale="s" />
+          {note}
+        </div>
+      )}
+
+      {rows.length ? (
+        <div className="table-wrap">
+          <table className="data-table">
+            <thead>
+              <tr>
+                <th>Software</th>
+                <th>Version</th>
+                <th>SWID</th>
+                <th>Approval status</th>
+                <th>Approved versions</th>
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((item) => {
+                const badge = spoccBadge(item.approvalStatus);
+                const disapproved = item.approvalStatus === 'disapproved';
+                return (
+                  <tr key={item.id} className={disapproved ? 'row--warning' : undefined}>
+                    <td>
+                      <div className="repo-name">
+                        <RepoIcon icon="shield" />
+                        <div>
+                          <strong>{item.name}</strong>
+                          {item.spoccName && <small>SPOCC: {item.spoccName}</small>}
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <span className="mono">{item.version ?? '—'}</span>
+                    </td>
+                    <td>
+                      <span className="mono">{item.swid ?? '—'}</span>
+                    </td>
+                    <td>
+                      <StatusBadge
+                        state={badge.state}
+                        label={badge.label}
+                        title={disapproved && item.disapprovalReason ? item.disapprovalReason : badge.label}
+                      />
+                      {disapproved && item.disapprovalReason && (
+                        <div className="cell-detail">{item.disapprovalReason}</div>
+                      )}
+                    </td>
+                    <td>
+                      {item.approvedVersions?.length ? (
+                        <span className="cell-detail" title={item.approvedVersions.join(', ')}>
+                          {item.approvedVersions.slice(0, 5).join(', ')}
+                          {item.approvedVersions.length > 5
+                            ? ` +${item.approvedVersions.length - 5} more`
+                            : ''}
+                        </span>
+                      ) : (
+                        <span className="quiet-note">—</span>
+                      )}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <EmptyState
+          icon="shield"
+          title="No audit results yet"
+          description="Run a fetch cycle so software is delivered to Nexus, then run an audit — or click “Run audit now”."
+        />
+      )}
+    </section>
+  );
+}
+
 function Overview({ model, onRunCheck, run, setPage, onPurge, purge }) {
   const purgeBusy = purge.running || purge.purging;
   const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0 };
@@ -610,18 +764,22 @@ export default function App() {
   const [search, setSearch] = useState('');
   const [run, setRun] = useState({ running: false, lastRun: null });
   const [purge, setPurge] = useState({ running: false, lastPurge: null });
+  const [audit, setAudit] = useState({ auditing: false, lastAudit: null });
 
   const pollTimer = useRef(null);
   const purgeTimer = useRef(null);
+  const auditTimer = useRef(null);
   // True only while THIS browser initiated the in-progress run, so we show the
   // "complete" notice for a user click but stay quiet for a scheduler-driven
   // cycle we're merely observing.
   const runStartedByUi = useRef(false);
   const purgeStartedByUi = useRef(false);
+  const auditStartedByUi = useRef(false);
   // Refs to the latest poll fns, so the mount effect can start polling without
   // depending on their identity (they're defined later in the component).
   const pollRunRef = useRef(null);
   const pollPurgeRef = useRef(null);
+  const pollAuditRef = useRef(null);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -662,6 +820,12 @@ export default function App() {
         if (status.purging) pollPurgeRef.current?.();
       })
       .catch(() => {});
+    getSpoccStatus()
+      .then((status) => {
+        setAudit(status);
+        if (status.auditing) pollAuditRef.current?.();
+      })
+      .catch(() => {});
   }, [refresh]);
 
   const stopPolling = useCallback(() => {
@@ -678,8 +842,16 @@ export default function App() {
     }
   }, []);
 
+  const stopAuditPolling = useCallback(() => {
+    if (auditTimer.current) {
+      clearInterval(auditTimer.current);
+      auditTimer.current = null;
+    }
+  }, []);
+
   useEffect(() => stopPolling, [stopPolling]);
   useEffect(() => stopPurgePolling, [stopPurgePolling]);
+  useEffect(() => stopAuditPolling, [stopAuditPolling]);
 
   const pollRun = useCallback(() => {
     stopPolling();
@@ -798,26 +970,83 @@ export default function App() {
     [pollPurge],
   );
 
+  const pollAudit = useCallback(() => {
+    stopAuditPolling();
+    auditTimer.current = setInterval(async () => {
+      try {
+        const status = await getSpoccStatus();
+        setAudit(status);
+        if (!status.auditing) {
+          // The audit finished (whether ours or a background fetch cycle's).
+          stopAuditPolling();
+          const uiAudit = auditStartedByUi.current;
+          auditStartedByUi.current = false;
+          if (uiAudit) {
+            const last = status.lastAudit;
+            if (last?.ok) {
+              const s = last.summary;
+              setNotice({
+                tone: 'success',
+                message: `Audit complete: ${s.audited} audited, ${s.approved} approved, ${s.disapproved} disapproved.`,
+              });
+            } else if (last) {
+              setNotice({ tone: 'error', message: `Audit failed: ${last.error ?? 'unknown error'}` });
+            }
+          }
+          // Refresh so the SPOCC page reflects the new results.
+          refresh();
+        }
+      } catch {
+        stopAuditPolling();
+        auditStartedByUi.current = false;
+        setAudit((current) => ({ ...current, auditing: false }));
+        setNotice({ tone: 'error', message: 'Lost connection while polling the SPOCC audit.' });
+      }
+    }, RUN_POLL_INTERVAL_MS);
+  }, [refresh, stopAuditPolling]);
+
+  const runAudit = useCallback(async () => {
+    setNotice(null);
+    setAudit((current) => ({ ...current, auditing: true }));
+    try {
+      await triggerSpoccAudit();
+      auditStartedByUi.current = true; // our click started this audit
+      pollAudit();
+    } catch (error) {
+      if (error.status === 409) {
+        // A fetch cycle or another tab is already auditing; just observe.
+        setNotice({ tone: 'error', message: 'An audit is already in progress.' });
+        setAudit((current) => ({ ...current, auditing: true }));
+        pollAudit();
+      } else {
+        setAudit((current) => ({ ...current, auditing: false }));
+        setNotice({ tone: 'error', message: `Could not start the audit: ${error.message}` });
+      }
+    }
+  }, [pollAudit]);
+
   // Keep refs to the latest poll fns so the mount effect can start polling an
   // already-in-progress cycle without depending on their identity.
   useEffect(() => {
     pollRunRef.current = pollRun;
     pollPurgeRef.current = pollPurge;
-  }, [pollRun, pollPurge]);
+    pollAuditRef.current = pollAudit;
+  }, [pollRun, pollPurge, pollAudit]);
 
-  const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0 };
+  const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0, spocc: 0 };
 
   const filtered = useMemo(() => {
-    if (!model) return { downloaded: [], detect: [], manual: [] };
+    if (!model) return { downloaded: [], detect: [], manual: [], spocc: [] };
     return {
       downloaded: model.downloaded.filter((item) => matchesSearch(item, search)),
       detect: model.detect.filter((item) => matchesSearch(item, search)),
       manual: model.manual.filter((item) => matchesSearch(item, search)),
+      spocc: (model.spocc?.apps ?? []).filter((item) => matchesSearch(item, search)),
     };
   }, [model, search]);
 
   const [title, subtitle] = pageDetails[page];
-  const showToolbar = ['downloaded', 'detect', 'manual'].includes(page);
+  const showToolbar = ['downloaded', 'detect', 'manual', 'spocc'].includes(page);
   const resultCount =
     page === 'downloaded'
       ? filtered.downloaded.length
@@ -825,7 +1054,9 @@ export default function App() {
         ? filtered.detect.length
         : page === 'manual'
           ? filtered.manual.length
-          : 0;
+          : page === 'spocc'
+            ? filtered.spocc.length
+            : 0;
 
   return (
     <div className={`app-shell app-shell--${theme} calcite-mode-${theme}`}>
@@ -885,7 +1116,9 @@ export default function App() {
                     ? counts.detect
                     : item.id === 'manual'
                       ? counts.manual
-                      : null;
+                      : item.id === 'spocc'
+                        ? counts.spocc
+                        : null;
               return (
                 <button
                   key={item.id}
@@ -1000,6 +1233,14 @@ export default function App() {
               {page === 'downloaded' && <Downloaded rows={filtered.downloaded} />}
               {page === 'detect' && <Detect rows={filtered.detect} />}
               {page === 'manual' && <Manual rows={filtered.manual} />}
+              {page === 'spocc' && (
+                <SpoccAudit
+                  rows={filtered.spocc}
+                  meta={model?.spocc}
+                  audit={audit}
+                  onRunAudit={runAudit}
+                />
+              )}
             </>
           )}
         </main>
