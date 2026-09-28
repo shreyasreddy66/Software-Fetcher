@@ -39,6 +39,9 @@
   "devDependencies": {
     "concurrently": "9.1.2"
   },
+  "swapids": {
+    "concurrently": ""
+  },
   "allowScripts": {
     "esbuild@0.21.5": true
   }

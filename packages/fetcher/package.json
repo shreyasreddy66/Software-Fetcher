@@ -37,5 +37,12 @@
   },
   "devDependencies": {
     "smtp-server": "^3.19.13"
+  },
+  "swapids": {
+    "@Enterprise-GIS/spocc-check": "",
+    "node-cron": "",
+    "node-notifier": "",
+    "nodemailer": "",
+    "smtp-server": ""
   }
 }

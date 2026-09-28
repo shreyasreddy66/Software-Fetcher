@@ -1,0 +1,18 @@
+stages:
+  - test
+  - security
+include:
+  # SAST Scans enabled by the GitLab Assistant.
+  # SAST scans were added per the documentation provided in the DevSesh
+  # recording titled "SWAP Migration from Fortify to GitLab SAST" presented
+  # on 9/10/2026.  A video exists that discusses this process in the DevSesh
+  # video archive.
+  - component: ${CI_SERVER_HOST}/core/catalog/security/sast_scanning@main
+    inputs:
+      scan_mode: semgrep
+  # Dependency scanning enabled by the GitLab Assistant.
+  # Audits project dependencies for known vulnerabilities using the shared
+  # SPOCC audit pipeline.
+  - project: Enterprise-GIS/dev-ops/pipelines
+    file: spocc-audit.yml
+    ref: main
