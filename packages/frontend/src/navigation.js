@@ -5,7 +5,7 @@ export const navigationItems = [
   { id: 'downloaded', label: 'Auto-downloaded', icon: 'download-to' },
   { id: 'detect', label: 'Detect-only', icon: 'search' },
   { id: 'manual', label: 'Manual', icon: 'lock' },
-  { id: 'spocc', label: 'SPOCC Audit', icon: 'shield' },
+  { id: 'spocc', label: 'SPOCC Audit', icon: 'certificate' },
 ];
 
 export const pageDetails = {
