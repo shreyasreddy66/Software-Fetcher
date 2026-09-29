@@ -6,6 +6,7 @@ export const navigationItems = [
   { id: 'detect', label: 'Detect-only', icon: 'search' },
   { id: 'manual', label: 'Manual', icon: 'lock' },
   { id: 'spocc', label: 'SPOCC Audit', icon: 'certificate' },
+  { id: 'guide', label: 'User Guide', icon: 'book' },
 ];
 
 export const pageDetails = {
@@ -14,4 +15,5 @@ export const pageDetails = {
   detect: ['Detect-only software', 'A new version is reported so you can grab it — never downloaded automatically'],
   manual: ['Manual software', "Licensed or blocked installers — obtained by hand, detected where a feed exists"],
   spocc: ['SPOCC dependency audit', 'Approval status of the software delivered to Nexus, checked against SPOCC'],
+  guide: ['User guide', 'How Software Fetcher works and how to use every feature'],
 };

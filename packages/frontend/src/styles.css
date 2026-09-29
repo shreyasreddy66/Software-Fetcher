@@ -435,6 +435,36 @@ select,
   min-height: auto;
   padding: 0 0 13px;
 }
+/* User guide page */
+.guide-body {
+  padding: 14px 18px 18px;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.65;
+}
+.guide-body p {
+  margin: 0 0 12px;
+  max-width: 78ch;
+}
+.guide-body p:last-child {
+  margin-bottom: 0;
+}
+.guide-list {
+  margin: 0 0 12px;
+  padding-left: 20px;
+  max-width: 78ch;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.guide-list li {
+  line-height: 1.6;
+}
+.guide-body .text-button {
+  padding: 0;
+  font-weight: 600;
+  color: var(--teal-dark);
+}
 .text-button,
 .icon-button {
   display: inline-flex;

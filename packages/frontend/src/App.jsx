@@ -490,6 +490,183 @@ function SpoccAudit({ rows, meta, audit, onRunAudit }) {
   );
 }
 
+function GuideSection({ eyebrow, title, children }) {
+  return (
+    <section className="surface">
+      <div className="section-heading">
+        <div>
+          {eyebrow && <span className="eyebrow">{eyebrow}</span>}
+          <h2>{title}</h2>
+        </div>
+      </div>
+      <div className="guide-body">{children}</div>
+    </section>
+  );
+}
+
+function HelpGuide({ setPage }) {
+  return (
+    <>
+      <GuideSection eyebrow="Getting started" title="What Software Fetcher does">
+        <p>
+          Software Fetcher watches for the latest <strong>stable</strong> releases of the
+          applications you track. For most apps it downloads the installer and delivers it to your
+          destinations (a local/UNC folder and/or a Nexus repository). For apps that can’t be
+          auto-downloaded — licensed products or bot-blocked sites — it runs in{' '}
+          <strong>detect-only</strong> mode: it still tells you a new version is out so you can grab
+          it yourself.
+        </p>
+        <p>
+          It runs on a daily schedule and can also be triggered by hand. Use the{' '}
+          <strong>Run check now</strong> button in the page header (or on the Overview page) to run
+          a full cycle immediately.
+        </p>
+      </GuideSection>
+
+      <GuideSection eyebrow="Navigation" title="The pages">
+        <ul className="guide-list">
+          <li>
+            <button className="text-button" onClick={() => setPage('overview')}>Overview</button>
+            {' '}— a summary of everything tracked: totals, which downloads have a newer version,
+            the last fetch cycle, and the Nexus cleanup controls.
+          </li>
+          <li>
+            <button className="text-button" onClick={() => setPage('downloaded')}>Auto-downloaded</button>
+            {' '}— apps whose installer is fetched automatically and delivered. Shows the downloaded
+            version, when it was fetched and last checked, and where it landed (folder path or a
+            clickable Nexus link).
+          </li>
+          <li>
+            <button className="text-button" onClick={() => setPage('detect')}>Detect-only</button>
+            {' '}— apps a new version is <em>reported</em> for but never downloaded (e.g. scrape
+            sources). Grab the installer yourself from the linked page.
+          </li>
+          <li>
+            <button className="text-button" onClick={() => setPage('manual')}>Manual</button>
+            {' '}— licensed or blocked installers obtained by hand. Version is detected where a feed
+            exists; each row links to where to get it and explains why it’s manual.
+          </li>
+          <li>
+            <button className="text-button" onClick={() => setPage('spocc')}>SPOCC Audit</button>
+            {' '}— approval status (approved / disapproved) of the software delivered to Nexus,
+            checked against SPOCC. See its own section below.
+          </li>
+        </ul>
+      </GuideSection>
+
+      <GuideSection eyebrow="Running checks" title="Fetch cycles & the schedule">
+        <p>
+          A <strong>fetch cycle</strong> checks every enabled app, downloads new versions, delivers
+          them, applies Nexus retention, and runs the SPOCC audit. Trigger one anytime with{' '}
+          <strong>Run check now</strong>; only one runs at a time (a second trigger is ignored while
+          one is in progress). Use <strong>Refresh</strong> to reload the dashboard data without
+          running a cycle.
+        </p>
+        <p>
+          The daily schedule is a cron expression (default <span className="mono">0 9 * * *</span> —
+          09:00 daily). It runs automatically as long as the server/container is up. The last run’s
+          result — and any errors — appear on the Overview page under “Fetch cycle”.
+        </p>
+        <p className="quiet-note">
+          Never downgrades: for versioned sources the fetcher only downloads a version strictly
+          newer than what it already has, so it never replaces a newer installer with an older one.
+        </p>
+      </GuideSection>
+
+      <GuideSection eyebrow="Where files go" title="Destinations">
+        <p>
+          Each downloaded installer is delivered to one or more <strong>destinations</strong>,
+          configured in <span className="mono">config/software.json</span>:
+        </p>
+        <ul className="guide-list">
+          <li>
+            <strong>Folder</strong> — copies the installer to a local or UNC path. The version is
+            appended to the filename so every version is kept side by side.
+          </li>
+          <li>
+            <strong>Nexus</strong> — uploads to a Nexus raw (hosted) repository. Credentials come
+            from the <span className="mono">NEXUS_URL</span> / <span className="mono">NEXUS_USERNAME</span> /{' '}
+            <span className="mono">NEXUS_PASSWORD</span> environment variables (never the config
+            file).
+          </li>
+        </ul>
+        <p>
+          You can enable either or both. The <strong>Location</strong> column on the Auto-downloaded
+          page reflects only the destinations currently enabled.
+        </p>
+      </GuideSection>
+
+      <GuideSection eyebrow="Nexus cleanup" title="Retention & purge">
+        <p>
+          When a Nexus destination has <strong>retention</strong> enabled, each cycle can delete
+          superseded versions — keeping the newest few per app and removing older ones past an age
+          window. On the Overview page:
+        </p>
+        <ul className="guide-list">
+          <li><strong>Preview</strong> — lists what <em>would</em> be deleted, without deleting anything (a dry run).</li>
+          <li><strong>Purge now</strong> — actually deletes the superseded versions.</li>
+        </ul>
+        <p className="quiet-note">
+          Purge is destructive but always keeps the configured minimum number of newest versions,
+          so the current installer is never removed. Folder destinations are never purged.
+        </p>
+      </GuideSection>
+
+      <GuideSection eyebrow="Approval checking" title="SPOCC dependency audit">
+        <p>
+          The <button className="text-button" onClick={() => setPage('spocc')}>SPOCC Audit</button>{' '}
+          page checks the software delivered to Nexus against SPOCC (the software-approval system)
+          and shows, per app: the version, its SWID, the approval status, and the approved versions.
+          The audit runs automatically at the end of each daily cycle and can be run on demand with{' '}
+          <strong>Run audit now</strong>.
+        </p>
+        <p>
+          <strong>Approval statuses:</strong> <em>approved</em> (cleared for use),{' '}
+          <em>disapproved</em> (with a reason), <em>version not found</em> (the SWID is known but
+          this version isn’t in SPOCC yet), and <em>no SWID</em> (the app needs a SWID assigned in
+          config).
+        </p>
+        <p className="quiet-note">
+          By default the audit runs in <strong>simulated mode</strong> using SPOCC’s built-in sample
+          data — the real SPOCC API is only reachable from SBU or a GitLab pipeline. Set real
+          per-app SWIDs and run with SPOCC access for authoritative results.
+        </p>
+      </GuideSection>
+
+      <GuideSection eyebrow="Alerts" title="Run summaries & notifications">
+        <p>
+          After every run the tool logs a one-line summary and can email it (when SMTP is
+          configured) with a table of what was fetched and which manual/detect items changed.
+          Desktop notifications fire for new versions where supported. The same information is
+          always written to the logs.
+        </p>
+      </GuideSection>
+
+      <GuideSection eyebrow="Adding software" title="Configuring what’s tracked">
+        <p>
+          Software is defined in <span className="mono">config/software.json</span>. Adding an app
+          is usually just a new entry — no code changes. Each entry has a{' '}
+          <span className="mono">source</span> that says how its version is found:
+        </p>
+        <ul className="guide-list">
+          <li><strong>github</strong> — latest release from a GitHub repo.</li>
+          <li><strong>direct</strong> — a stable, usually unversioned download URL.</li>
+          <li><strong>json-feed</strong> — reads a version from a JSON document and builds the URL.</li>
+          <li><strong>scrape</strong> — extracts a version from an HTML/text page with a regex (detect-only).</li>
+          <li><strong>sourceforge</strong> — uses a project’s best-release API.</li>
+          <li><strong>esri-patches</strong> — tracks Esri’s patch feed.</li>
+          <li><strong>manual</strong> — can’t be auto-fetched; detected where a feed exists.</li>
+        </ul>
+        <p className="quiet-note">
+          Full field-by-field reference lives in the project README and{' '}
+          <span className="mono">docs/</span>. Secrets (Nexus, SMTP, SPOCC) are always read from
+          environment variables, never the config file.
+        </p>
+      </GuideSection>
+    </>
+  );
+}
+
 function Overview({ model, onRunCheck, run, setPage, onPurge, purge }) {
   const purgeBusy = purge.running || purge.purging;
   const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0 };
@@ -1241,6 +1418,7 @@ export default function App() {
                   onRunAudit={runAudit}
                 />
               )}
+              {page === 'guide' && <HelpGuide setPage={setPage} />}
             </>
           )}
         </main>
