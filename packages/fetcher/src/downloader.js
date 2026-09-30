@@ -6,6 +6,7 @@ const https = require("https");
 const http = require("http");
 const crypto = require("crypto");
 const { assertSafeUrl } = require("./url-guard");
+const { sanitizeFilename } = require("./template");
 
 /**
  * Download a file to a destination path, following redirects.
@@ -87,7 +88,9 @@ async function fetchAsset(downloadDir, assetName, downloadUrl) {
     fs.mkdirSync(downloadDir, { recursive: true });
   }
 
-  const destPath = path.join(downloadDir, assetName);
+  // Sanitize the asset name to a single safe path segment so a crafted config
+  // value can't traverse out of downloadDir (CWE-22).
+  const destPath = path.join(downloadDir, sanitizeFilename(assetName));
 
   if (fs.existsSync(destPath)) {
     const stat = fs.statSync(destPath);
@@ -115,7 +118,9 @@ async function stageAsset(assetName, downloadUrl) {
   const stageDir = path.join(STAGING_DIR, unique);
   fs.mkdirSync(stageDir, { recursive: true });
 
-  const stagedPath = path.join(stageDir, assetName);
+  // Sanitize the asset name to a single safe path segment so a crafted config
+  // value can't traverse out of the staging dir (CWE-22).
+  const stagedPath = path.join(stageDir, sanitizeFilename(assetName));
   const result = await downloadFile(downloadUrl, stagedPath);
   return { stagedPath, bytes: result.bytes };
 }

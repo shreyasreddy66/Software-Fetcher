@@ -149,10 +149,45 @@ function parseDuration(value) {
   return null;
 }
 
+/**
+ * Reduce an externally-influenced value (a download filename, or a Nexus/app
+ * folder name that ultimately comes from config or a resolved URL) to a single
+ * safe path segment. Prevents path traversal (CWE-22): the result can never
+ * contain a directory separator, a drive/UNC prefix, or a ".." component, so
+ * joining it into a base directory can't escape that directory.
+ *
+ *   sanitizePathSegment("../../etc/passwd")     -> "etc-passwd"
+ *   sanitizePathSegment("C:\\Windows\\evil.exe") -> "C-Windows-evil.exe"
+ *   sanitizePathSegment("normal-name.exe")       -> "normal-name.exe"
+ *
+ * @param {string} value
+ * @param {string} [fallback="download"] used when the input sanitizes to empty
+ * @returns {string}
+ */
+function sanitizePathSegment(value, fallback = "download") {
+  let s = String(value == null ? "" : value).trim();
+  // Strip any directory structure the value might carry (posix or windows),
+  // keeping only the final component.
+  s = s.replace(/^.*[\\/]/, "");
+  // Remove NUL and characters illegal in filenames on common filesystems.
+  s = s.replace(/[\x00-\x1f<>:"/\\|?*]/g, "-");
+  // Collapse "." / ".." and any leading dots that could hide the name.
+  s = s.replace(/^\.+/, "");
+  s = s.replace(/\.\.+/g, ".");
+  s = s.trim();
+  return s || fallback;
+}
+
+// Alias for readability at call sites that specifically handle a filename.
+const sanitizeFilename = (value, fallback = "download") =>
+  sanitizePathSegment(value, fallback);
+
 module.exports = {
   buildVersionVars,
   applyTemplate,
   appendVersion,
   versionMatches,
   parseDuration,
+  sanitizePathSegment,
+  sanitizeFilename,
 };

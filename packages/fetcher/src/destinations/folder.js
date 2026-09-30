@@ -3,6 +3,7 @@
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
+const { sanitizePathSegment } = require("../template");
 
 const PROJECT_ROOT = path.join(__dirname, "..", "..");
 
@@ -42,7 +43,9 @@ async function deliver(dest, artifact) {
   const baseDir = resolvePath(dest.path, dest.envOverride !== false);
 
   // Per-app subfolder (same name used for Nexus): nexusApp, else the id.
-  const appFolder = artifact.nexusApp || artifact.app;
+  // Sanitize to a single safe segment so a crafted config value can't traverse
+  // out of baseDir (CWE-22).
+  const appFolder = sanitizePathSegment(artifact.nexusApp || artifact.app, "app");
   const dir =
     dest.subfolders === false ? baseDir : path.join(baseDir, appFolder);
 
@@ -50,7 +53,7 @@ async function deliver(dest, artifact) {
     fs.mkdirSync(dir, { recursive: true });
   }
 
-  const destPath = path.join(dir, artifact.assetName);
+  const destPath = path.join(dir, sanitizePathSegment(artifact.assetName));
   fs.copyFileSync(artifact.stagedPath, destPath);
 
   return {
