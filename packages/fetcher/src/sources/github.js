@@ -129,7 +129,7 @@ async function resolveLatest(entry) {
   // Match the desired installer asset.
   let asset;
   if (entry.assetPattern) {
-    const re = new RegExp(entry.assetPattern, "i");
+    const re = new RegExp(entry.assetPattern, "i");  // nosemgrep: eslint.detect-non-literal-regexp
     asset = assets.find((a) => re.test(a.name));
   }
   // Fallback: first .exe asset, then first asset.

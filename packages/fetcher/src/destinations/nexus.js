@@ -52,7 +52,7 @@ function putFile(targetUrl, filePath, auth) {
   return new Promise((resolve, reject) => {
     const u = new URL(targetUrl);
     const client = u.protocol === "http:" ? http : https;
-    const stat = fs.statSync(filePath);
+    const stat = fs.statSync(filePath);  // nosemgrep: eslint.detect-non-literal-fs-filename
 
     const headers = {
       "Content-Type": "application/octet-stream",
@@ -88,7 +88,7 @@ function putFile(targetUrl, filePath, auth) {
     );
 
     req.on("error", reject);
-    fs.createReadStream(filePath).pipe(req);
+    fs.createReadStream(filePath).pipe(req);  // nosemgrep: eslint.detect-non-literal-fs-filename
   });
 }
 

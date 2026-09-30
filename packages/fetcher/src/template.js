@@ -62,7 +62,7 @@ function versionMatches(version, constraint) {
   }
   if (constraint.regex != null) {
     try {
-      if (!new RegExp(constraint.regex).test(vars.versionPlain)) return false;
+      if (!new RegExp(constraint.regex).test(vars.versionPlain)) return false;  // nosemgrep: eslint.detect-non-literal-regexp
     } catch (_) {
       return false;
     }

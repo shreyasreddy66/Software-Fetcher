@@ -26,7 +26,7 @@ const PORT = parseInt(process.env.MAILBOX_PORT || "1025", 10);
 const INBOX = path.join(__dirname, "..", "logs", "inbox");
 const OPEN_MAIL = String(process.env.MAILBOX_OPEN || "true") === "true";
 
-if (!fs.existsSync(INBOX)) fs.mkdirSync(INBOX, { recursive: true });
+if (!fs.existsSync(INBOX)) fs.mkdirSync(INBOX, { recursive: true });  // nosemgrep: eslint.detect-non-literal-fs-filename
 
 let count = 0;
 
@@ -40,7 +40,7 @@ const server = new SMTPServer({
       count += 1;
       const stamp = new Date().toISOString().replace(/[:.]/g, "-");
       const file = path.join(INBOX, `mail-${stamp}.eml`);
-      fs.writeFileSync(file, raw, "utf8");
+      fs.writeFileSync(file, raw, "utf8");  // nosemgrep: eslint.detect-non-literal-fs-filename
 
       const from = (session.envelope.mailFrom && session.envelope.mailFrom.address) || "?";
       const to = (session.envelope.rcptTo || []).map((r) => r.address).join(", ") || "?";

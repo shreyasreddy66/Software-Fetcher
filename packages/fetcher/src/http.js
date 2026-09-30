@@ -24,6 +24,11 @@ function getText(url, extraHeaders = {}, redirectCount = 0) {
       .then(() => {
         const options = { headers: Object.assign({}, DEFAULT_HEADERS, extraHeaders) };
 
+        // nosemgrep: nodejs_scan.javascript-ssrf-rule-node_ssrf -- `url` is validated by
+        // assertSafeUrl() above (and on every redirect hop), which rejects non-https
+        // schemes and any host resolving to a private/loopback/link-local/metadata
+        // address. The rule is purely syntactic (variable passed to https.get) and
+        // cannot see the guard.
         https
           .get(url, options, (res) => {
             const { statusCode } = res;
@@ -94,6 +99,10 @@ function headInfo(url, redirectCount = 0) {
           headers: Object.assign({}, DEFAULT_HEADERS, { Range: "bytes=0-0" }),
         };
 
+        // nosemgrep: nodejs_scan.javascript-ssrf-rule-node_ssrf -- `url` is validated by
+        // assertSafeUrl() above (and on every redirect hop), which rejects non-https
+        // schemes and any host resolving to a private/loopback/link-local/metadata
+        // address. The rule is purely syntactic and cannot see the guard.
         const req = https.get(url, options, (res) => {
           const { statusCode } = res;
 

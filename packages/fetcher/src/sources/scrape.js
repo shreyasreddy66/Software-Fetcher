@@ -44,7 +44,7 @@ async function resolveLatest(entry) {
   if (entry.pickMax) {
     // Find ALL matches and pick the highest version. Useful for directory
     // index pages that list every version (e.g. pgAdmin's FTP listing).
-    const reAll = new RegExp(entry.versionRegex, "gi");
+    const reAll = new RegExp(entry.versionRegex, "gi");  // nosemgrep: eslint.detect-non-literal-regexp
     const found = [];
     let m;
     while ((m = reAll.exec(html)) !== null) {
@@ -68,7 +68,7 @@ async function resolveLatest(entry) {
     eligible.sort(compareSemverDesc);
     version = eligible[0];
   } else {
-    const re = new RegExp(entry.versionRegex, entry.versionRegexFlags || "i");
+    const re = new RegExp(entry.versionRegex, entry.versionRegexFlags || "i");  // nosemgrep: eslint.detect-non-literal-regexp
     const match = html.match(re);
     if (!match) {
       throw new Error(

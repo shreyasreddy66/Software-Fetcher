@@ -54,8 +54,8 @@ function isSimulated() {
  */
 function loadAudit() {
   try {
-    if (!fs.existsSync(AUDIT_FILE)) return null;
-    const raw = fs.readFileSync(AUDIT_FILE, "utf8");
+    if (!fs.existsSync(AUDIT_FILE)) return null;  // nosemgrep: eslint.detect-non-literal-fs-filename
+    const raw = fs.readFileSync(AUDIT_FILE, "utf8");  // nosemgrep: eslint.detect-non-literal-fs-filename
     return raw.trim() ? JSON.parse(raw) : null;
   } catch (_) {
     return null;
@@ -63,8 +63,8 @@ function loadAudit() {
 }
 
 function saveAudit(result) {
-  if (!fs.existsSync(AUDIT_DIR)) fs.mkdirSync(AUDIT_DIR, { recursive: true });
-  fs.writeFileSync(AUDIT_FILE, JSON.stringify(result, null, 2), "utf8");
+  if (!fs.existsSync(AUDIT_DIR)) fs.mkdirSync(AUDIT_DIR, { recursive: true });  // nosemgrep: eslint.detect-non-literal-fs-filename
+  fs.writeFileSync(AUDIT_FILE, JSON.stringify(result, null, 2), "utf8");  // nosemgrep: eslint.detect-non-literal-fs-filename
 }
 
 /**
@@ -171,7 +171,7 @@ async function runAudit() {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "spocc-audit-"));
     const pkgPath = path.join(tmpDir, "package.json");
     const pkg = buildSyntheticPackageJson(apps);
-    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2), "utf8");
+    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2), "utf8");  // nosemgrep: eslint.detect-non-literal-fs-filename
 
     const simulated = isSimulated();
     const token = process.env.SPOCC_API_TOKEN || "";

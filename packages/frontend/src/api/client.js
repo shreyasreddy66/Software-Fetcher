@@ -15,6 +15,11 @@ async function requestJson(path, { signal, timeoutMs = DEFAULT_TIMEOUT_MS, ...op
     headers.set('Content-Type', 'application/json');
   }
 
+  // nosemgrep: nodejs_scan.javascript-ssrf-rule-node_ssrf -- This is browser-side
+  // code (not a server): `path` is always an internal, hardcoded same-origin API
+  // route (e.g. '/api/status') passed by this module's own exported helpers, never
+  // a user-supplied URL, and the request is credentials:'same-origin'. There is no
+  // server-side request to forge.
   const response = await fetch(path, {
     ...options,
     headers,

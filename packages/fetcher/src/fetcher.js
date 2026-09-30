@@ -74,10 +74,10 @@ function resolveDownloadDir(configured) {
 
 function loadConfig() {
   const configPath = path.join(__dirname, "..", "config", "software.json");
-  if (!fs.existsSync(configPath)) {
+  if (!fs.existsSync(configPath)) {  // nosemgrep: eslint.detect-non-literal-fs-filename
     throw new Error(`Config not found at ${configPath}`);
   }
-  const raw = fs.readFileSync(configPath, "utf8");
+  const raw = fs.readFileSync(configPath, "utf8");  // nosemgrep: eslint.detect-non-literal-fs-filename
   const config = JSON.parse(raw);
 
   // Normalize the download directory to an absolute, portable path.

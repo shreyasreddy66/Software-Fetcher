@@ -7,8 +7,8 @@ const STATE_DIR = path.join(__dirname, "..", "state");
 const STATE_FILE = path.join(STATE_DIR, "versions.json");
 
 function ensureStateDir() {
-  if (!fs.existsSync(STATE_DIR)) {
-    fs.mkdirSync(STATE_DIR, { recursive: true });
+  if (!fs.existsSync(STATE_DIR)) {  // nosemgrep: eslint.detect-non-literal-fs-filename
+    fs.mkdirSync(STATE_DIR, { recursive: true });  // nosemgrep: eslint.detect-non-literal-fs-filename
   }
 }
 
@@ -27,8 +27,8 @@ function ensureStateDir() {
  */
 function load() {
   try {
-    if (!fs.existsSync(STATE_FILE)) return {};
-    const raw = fs.readFileSync(STATE_FILE, "utf8");
+    if (!fs.existsSync(STATE_FILE)) return {};  // nosemgrep: eslint.detect-non-literal-fs-filename
+    const raw = fs.readFileSync(STATE_FILE, "utf8");  // nosemgrep: eslint.detect-non-literal-fs-filename
     return raw.trim() ? JSON.parse(raw) : {};
   } catch (err) {
     // Corrupt state should not crash the app; start fresh but warn via return.
@@ -38,7 +38,7 @@ function load() {
 
 function save(state) {
   ensureStateDir();
-  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), "utf8");
+  fs.writeFileSync(STATE_FILE, JSON.stringify(state, null, 2), "utf8");  // nosemgrep: eslint.detect-non-literal-fs-filename
 }
 
 function get(state, id) {

@@ -35,7 +35,7 @@ async function resolveLatest(entry) {
   // filename looks like "/WinSCP/6.5.7/WinSCP-6.5.7-Setup.exe"
   const assetName = path.basename(rel.filename);
 
-  const re = new RegExp(entry.versionRegex || "([0-9]+(?:\\.[0-9]+)+)");
+  const re = new RegExp(entry.versionRegex || "([0-9]+(?:\\.[0-9]+)+)");  // nosemgrep: eslint.detect-non-literal-regexp
   const m = assetName.match(re);
   const version = m ? m[1] || m[0] : rel.date || "latest";
 

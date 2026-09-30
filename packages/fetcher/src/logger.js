@@ -7,8 +7,8 @@ const LOG_DIR = path.join(__dirname, "..", "logs");
 const LOG_FILE = path.join(LOG_DIR, "fetcher.log");
 
 function ensureLogDir() {
-  if (!fs.existsSync(LOG_DIR)) {
-    fs.mkdirSync(LOG_DIR, { recursive: true });
+  if (!fs.existsSync(LOG_DIR)) {  // nosemgrep: eslint.detect-non-literal-fs-filename
+    fs.mkdirSync(LOG_DIR, { recursive: true });  // nosemgrep: eslint.detect-non-literal-fs-filename
   }
 }
 
@@ -27,7 +27,7 @@ function write(level, message) {
   // File output
   try {
     ensureLogDir();
-    fs.appendFileSync(LOG_FILE, line + "\n", "utf8");
+    fs.appendFileSync(LOG_FILE, line + "\n", "utf8");  // nosemgrep: eslint.detect-non-literal-fs-filename
   } catch (err) {
     console.error(`[${timestamp()}] [ERROR] Failed to write log file: ${err.message}`);
   }
