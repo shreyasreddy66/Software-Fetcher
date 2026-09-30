@@ -1,6 +1,7 @@
 "use strict";
 
 const https = require("https");
+const { assertSafeUrl } = require("../url-guard");
 
 /**
  * Perform an HTTPS GET request that follows redirects and returns the raw body.
@@ -16,34 +17,40 @@ function httpsGetJson(url) {
       },
     };
 
-    https
-      .get(url, options, (res) => {
-        const { statusCode } = res;
+    // SSRF guard: validate the URL (and each redirect target, since this
+    // recurses on res.headers.location) before opening the connection.
+    assertSafeUrl(url)
+      .then(() => {
+        https
+          .get(url, options, (res) => {
+            const { statusCode } = res;
 
-        if (statusCode === 301 || statusCode === 302) {
-          res.resume();
-          return resolve(httpsGetJson(res.headers.location));
-        }
+            if (statusCode === 301 || statusCode === 302) {
+              res.resume();
+              return resolve(httpsGetJson(res.headers.location));
+            }
 
-        if (statusCode !== 200) {
-          res.resume();
-          return reject(
-            new Error(`GitHub API request failed. Status: ${statusCode} for ${url}`)
-          );
-        }
+            if (statusCode !== 200) {
+              res.resume();
+              return reject(
+                new Error(`GitHub API request failed. Status: ${statusCode} for ${url}`)
+              );
+            }
 
-        let raw = "";
-        res.setEncoding("utf8");
-        res.on("data", (chunk) => (raw += chunk));
-        res.on("end", () => {
-          try {
-            resolve(JSON.parse(raw));
-          } catch (err) {
-            reject(new Error(`Failed to parse GitHub API response: ${err.message}`));
-          }
-        });
+            let raw = "";
+            res.setEncoding("utf8");
+            res.on("data", (chunk) => (raw += chunk));
+            res.on("end", () => {
+              try {
+                resolve(JSON.parse(raw));
+              } catch (err) {
+                reject(new Error(`Failed to parse GitHub API response: ${err.message}`));
+              }
+            });
+          })
+          .on("error", reject);
       })
-      .on("error", reject);
+      .catch(reject);
   });
 }
 

@@ -5,6 +5,7 @@ const path = require("path");
 const https = require("https");
 const http = require("http");
 const crypto = require("crypto");
+const { assertSafeUrl } = require("./url-guard");
 
 /**
  * Download a file to a destination path, following redirects.
@@ -24,48 +25,54 @@ function downloadFile(url, destPath, redirectCount = 0) {
       headers: { "User-Agent": "software-fetcher" },
     };
 
-    // Pick the right client based on the URL scheme so http:// redirect
-    // targets (e.g. some mirror links) are followed correctly.
-    const client = url.startsWith("http://") ? http : https;
+    // SSRF guard: validate the URL (and every redirect hop, since this recurses
+    // on res.headers.location) before opening the connection.
+    assertSafeUrl(url)
+      .then(() => {
+        // Pick the right client based on the URL scheme so http:// redirect
+        // targets (e.g. some mirror links) are followed correctly.
+        const client = url.startsWith("http://") ? http : https;
 
-    client
-      .get(url, options, (res) => {
-        const { statusCode } = res;
+        client
+          .get(url, options, (res) => {
+            const { statusCode } = res;
 
-        if (statusCode === 301 || statusCode === 302 || statusCode === 307 || statusCode === 308) {
-          res.resume();
-          return resolve(downloadFile(res.headers.location, destPath, redirectCount + 1));
-        }
-
-        if (statusCode !== 200) {
-          res.resume();
-          return reject(new Error(`Download failed. HTTP status ${statusCode} for ${url}`));
-        }
-
-        const fileStream = fs.createWriteStream(tmpPath);
-        let bytes = 0;
-
-        res.on("data", (chunk) => (bytes += chunk.length));
-        res.pipe(fileStream);
-
-        fileStream.on("finish", () => {
-          fileStream.close(() => {
-            try {
-              fs.renameSync(tmpPath, destPath);
-              resolve({ filePath: destPath, bytes });
-            } catch (err) {
-              reject(err);
+            if (statusCode === 301 || statusCode === 302 || statusCode === 307 || statusCode === 308) {
+              res.resume();
+              return resolve(downloadFile(res.headers.location, destPath, redirectCount + 1));
             }
-          });
-        });
 
-        fileStream.on("error", (err) => {
-          fs.unlink(tmpPath, () => reject(err));
-        });
+            if (statusCode !== 200) {
+              res.resume();
+              return reject(new Error(`Download failed. HTTP status ${statusCode} for ${url}`));
+            }
+
+            const fileStream = fs.createWriteStream(tmpPath);
+            let bytes = 0;
+
+            res.on("data", (chunk) => (bytes += chunk.length));
+            res.pipe(fileStream);
+
+            fileStream.on("finish", () => {
+              fileStream.close(() => {
+                try {
+                  fs.renameSync(tmpPath, destPath);
+                  resolve({ filePath: destPath, bytes });
+                } catch (err) {
+                  reject(err);
+                }
+              });
+            });
+
+            fileStream.on("error", (err) => {
+              fs.unlink(tmpPath, () => reject(err));
+            });
+          })
+          .on("error", (err) => {
+            fs.unlink(tmpPath, () => reject(err));
+          });
       })
-      .on("error", (err) => {
-        fs.unlink(tmpPath, () => reject(err));
-      });
+      .catch(reject);
   });
 }
 
