@@ -176,9 +176,19 @@ React UI **and** the JSON API on one port (8787) **and** runs the daily
 scheduler in the same process. No separate frontend server or dev proxy is
 needed in production.
 
+> **Building the image?** The base image is pulled from **Harbor** and the build
+> installs the private `@Enterprise-GIS/spocc-check` package, so a build needs a
+> Harbor host + an npm token (and BuildKit). In CI this is fully automated by the
+> shared pipeline, which builds and publishes the image to Harbor. See
+> **[docs/CONTAINER-BUILD.md](docs/CONTAINER-BUILD.md)** for the full build/publish
+> setup, required CI/CD variables, and local-build commands.
+
 ### Quick start (compose)
 
 ```powershell
+# Local build needs HARBOR_HOST + NPM_TOKEN set and BuildKit enabled; most users
+# run a prebuilt image from Harbor instead (see docs/CONTAINER-BUILD.md).
+$env:DOCKER_BUILDKIT = "1"
 docker compose up -d --build     # build the image and start the container
 docker compose logs -f           # watch the scheduler run its fetch cycles
 ```
@@ -189,7 +199,13 @@ Then open the dashboard at **http://localhost:8787**. Stop with
 ### Or plain docker
 
 ```powershell
-docker build -t software-fetcher .
+# BuildKit + Harbor base image + npm token (read_package_registry scope).
+$env:DOCKER_BUILDKIT = "1"
+$env:NPM_TOKEN = "<your-gitlab-token>"
+docker build `
+  --build-arg REGISTRY_HOST=<harbor-host> `
+  --secret id=npm_token,env=NPM_TOKEN `
+  -t software-fetcher .
 docker run -d -p 8787:8787 `
   -v sf-state:/app/packages/fetcher/state `
   -v sf-downloads:/app/packages/fetcher/downloads `

@@ -1,7 +1,20 @@
-stages:
-  - test
-  - security
+# CI/CD for Software Fetcher.
+#
+# Container build + publish is delegated to the shared Enterprise-GIS pipeline;
+# this file only declares WHICH image to build (one, since this is a
+# single-image app) and publishes it to Harbor. SAST and dependency (SPOCC)
+# scanning are included as well.
+#
+# The build is customized (build:app overrides the shared .build script) for one
+# reason: the image installs the PRIVATE @Enterprise-GIS/spocc-check package, so
+# the Docker build needs an npm-registry token. The token is passed to BuildKit
+# as a SECRET (never a build-arg / image layer). See docs/CONTAINER-BUILD.md.
 include:
+  # Shared build/publish logic (.build, .publish-harbor, compute-tags, run-rules).
+  # Pin `ref:` to a tag rather than main once the shared pipeline is versioned.
+  - project: 'Enterprise-GIS/dev-ops/pipelines'
+    file: '/container-build-publish.yml'
+    ref: 'main'
   # SAST Scans enabled by the GitLab Assistant.
   # SAST scans were added per the documentation provided in the DevSesh
   # recording titled "SWAP Migration from Fortify to GitLab SAST" presented
@@ -16,3 +29,64 @@ include:
   - project: Enterprise-GIS/dev-ops/pipelines
     file: spocc-audit.yml
     ref: main
+
+stages:
+  - test
+  - security
+  - prepare
+  - build
+  - publish
+
+# ---------------------------------------------------------------------------
+# Build the single Software Fetcher image and push it to the GitLab Container
+# Registry (the source image the publish step pulls from).
+#
+# This overrides the shared .build job's `script` ONLY to add BuildKit + an npm
+# token secret, which the image needs to install @Enterprise-GIS/spocc-check.
+# Everything else (stage, dind, image, rules, Harbor/GitLab login) mirrors the
+# shared .build.
+#
+# NPM_TOKEN resolution: use the project/group CI/CD variable NPM_TOKEN if set
+# (a token with read_package_registry scope on the spocc-check project), else
+# fall back to the always-present CI_JOB_TOKEN (works only if the spocc-check
+# project allows this project's job token for package-registry reads).
+# ---------------------------------------------------------------------------
+build:app:
+  extends: .build
+  variables:
+    COMPONENT: "app"
+    DOCKERFILE: "Dockerfile"
+    DOCKER_BUILDKIT: "1"
+  script:
+    - SRC_IMAGE="${CI_REGISTRY_IMAGE}/${COMPONENT}"
+    # Log in to Harbor to PULL the signed Node base image.
+    - echo "${HARBOR_TOKEN_PIPELINES}" | docker login "${HARBOR_HOST}" --username "${HARBOR_USERNAME_PIPELINES}" --password-stdin
+    # Log in to the GitLab Container Registry to PUSH the built image.
+    - echo "${CI_REGISTRY_PASSWORD}" | docker login "${CI_REGISTRY}" --username "${CI_REGISTRY_USER}" --password-stdin
+    # The npm token for the private spocc-check package. Prefer an explicit
+    # NPM_TOKEN CI/CD variable; otherwise use the job token.
+    - export NPM_TOKEN="${NPM_TOKEN:-$CI_JOB_TOKEN}"
+    # Build from the REPO ROOT, passing the token as a BuildKit secret (not a
+    # build-arg), so it never lands in an image layer.
+    - docker build
+        --build-arg REGISTRY_HOST="${HARBOR_HOST}"
+        --secret id=npm_token,env=NPM_TOKEN
+        -f "${DOCKERFILE}"
+        -t "${SRC_IMAGE}:sha-${CI_COMMIT_SHORT_SHA}" .
+    - |
+      for TAG in ${TAGS}; do
+        docker tag "${SRC_IMAGE}:sha-${CI_COMMIT_SHORT_SHA}" "${SRC_IMAGE}:${TAG}"
+        docker push "${SRC_IMAGE}:${TAG}"
+      done
+
+# ---------------------------------------------------------------------------
+# Publish the image to Harbor. Lands at:
+#   ${HARBOR_HOST}/enterprise_gis_registry/<project-name-lowercased>/app
+# ---------------------------------------------------------------------------
+publish:harbor:app:
+  extends: .publish-harbor
+  needs:
+    - compute-tags
+    - build:app
+  variables:
+    COMPONENT: "app"

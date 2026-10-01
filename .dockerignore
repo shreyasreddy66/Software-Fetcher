@@ -9,6 +9,10 @@ packages/frontend/dist
 .env
 packages/*/.env
 *.env
+# npm registry config may carry an auth token; the Dockerfile generates its own
+# from a BuildKit secret, so never copy a local .npmrc into the build context.
+.npmrc
+.npmrc.example
 
 # Runtime data (persisted via volumes, not baked into the image)
 packages/fetcher/state
