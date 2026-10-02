@@ -25,7 +25,7 @@
 
 ARG REGISTRY_HOST
 ARG NODE_REPO=core_containers/base/node
-ARG NODE_TAG=22.23.1
+ARG NODE_TAG=24.20.0-ubi9
 
 # ---- Stage 1: build the React frontend --------------------------------------
 FROM ${REGISTRY_HOST}/${NODE_REPO}:${NODE_TAG} AS build
@@ -51,7 +51,7 @@ RUN --mount=type=secret,id=npm_token \
           echo "strict-ssl=false"; \
         } > .npmrc; \
       fi; \
-      npm ci || npm install; \
+      if [ -f package-lock.json ]; then npm ci; else npm install; fi; \
       rm -f .npmrc'
 
 # Bring in the sources and build the frontend bundle.
@@ -79,8 +79,11 @@ RUN --mount=type=secret,id=npm_token \
           echo "strict-ssl=false"; \
         } > .npmrc; \
       fi; \
-      ( npm ci --omit=dev --workspace @software-fetcher/fetcher --include-workspace-root \
-        || npm install --omit=dev --workspace @software-fetcher/fetcher --include-workspace-root ); \
+      if [ -f package-lock.json ]; then \
+        npm ci --omit=dev --workspace @software-fetcher/fetcher --include-workspace-root; \
+      else \
+        npm install --omit=dev --workspace @software-fetcher/fetcher --include-workspace-root; \
+      fi; \
       rm -f .npmrc'
 
 # Backend source + config.
@@ -90,10 +93,19 @@ COPY packages/fetcher/config ./packages/fetcher/config
 # The built UI from stage 1 (served by the backend at "/").
 COPY --from=build /app/packages/frontend/dist ./packages/frontend/dist
 
-# Runtime data dirs (mounted as volumes in compose so they persist).
-RUN mkdir -p ./packages/fetcher/state ./packages/fetcher/downloads ./packages/fetcher/logs
+# Runtime data dirs (mounted as volumes in compose so they persist). Owned by
+# the non-root "node" user so the app can write to them when running as USER node.
+RUN mkdir -p ./packages/fetcher/state ./packages/fetcher/downloads ./packages/fetcher/logs \
+    && chown -R node:node /app
 
 EXPOSE 8787
+
+# Run as the non-root user the Node base image already provides.
+USER node
+
+# Liveness: the API answers on /api/status once the server is up.
+HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
+    CMD ["node", "-e", "fetch('http://127.0.0.1:8787/api/status').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
 
 # Combined mode: serve UI + API on 0.0.0.0:8787 AND run the scheduler + audit.
 # HOST/PORT/SCHEDULE, SMTP_*/NEXUS_*/DOWNLOAD_DIR and SPOCC_SIMULATED/
