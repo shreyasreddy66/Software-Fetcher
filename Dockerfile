@@ -93,14 +93,17 @@ COPY packages/fetcher/config ./packages/fetcher/config
 # The built UI from stage 1 (served by the backend at "/").
 COPY --from=build /app/packages/frontend/dist ./packages/frontend/dist
 
-# Runtime data dirs (mounted as volumes in compose so they persist). Owned by
-# the non-root "node" user so the app can write to them when running as USER node.
-RUN mkdir -p ./packages/fetcher/state ./packages/fetcher/downloads ./packages/fetcher/logs \
+# Create a non-root user to run as. The UBI9-based Node base image does not ship
+# a "node" user (unlike the Docker Hub node image), so create one here. Make the
+# runtime data dirs (mounted as volumes in compose) and all of /app owned by it.
+RUN (getent group node >/dev/null 2>&1 || groupadd node) \
+    && (id -u node >/dev/null 2>&1 || useradd -g node -m -d /home/node node) \
+    && mkdir -p ./packages/fetcher/state ./packages/fetcher/downloads ./packages/fetcher/logs \
     && chown -R node:node /app
 
 EXPOSE 8787
 
-# Run as the non-root user the Node base image already provides.
+# Run as the non-root user created above.
 USER node
 
 # Liveness: the API answers on /api/status once the server is up.
