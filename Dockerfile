@@ -93,18 +93,20 @@ COPY packages/fetcher/config ./packages/fetcher/config
 # The built UI from stage 1 (served by the backend at "/").
 COPY --from=build /app/packages/frontend/dist ./packages/frontend/dist
 
-# Create a non-root user to run as. The UBI9-based Node base image does not ship
-# a "node" user (unlike the Docker Hub node image), so create one here. Make the
-# runtime data dirs (mounted as volumes in compose) and all of /app owned by it.
-RUN (getent group node >/dev/null 2>&1 || groupadd node) \
-    && (id -u node >/dev/null 2>&1 || useradd -g node -m -d /home/node node) \
-    && mkdir -p ./packages/fetcher/state ./packages/fetcher/downloads ./packages/fetcher/logs \
-    && chown -R node:node /app
+# Run as a non-root user. The UBI9-based Node base image is minimal and ships
+# neither a "node" user nor shadow-utils (no groupadd/useradd), so instead of
+# creating a named user we run as an arbitrary numeric UID in the root group
+# (0) — the standard UBI/OpenShift pattern. The runtime data dirs (mounted as
+# volumes in compose) and /app are made group-writable so UID 1000, or any
+# arbitrary UID OpenShift may assign, can write to them.
+RUN mkdir -p ./packages/fetcher/state ./packages/fetcher/downloads ./packages/fetcher/logs \
+    && chown -R 1000:0 /app \
+    && chmod -R g=u /app
 
 EXPOSE 8787
 
-# Run as the non-root user created above.
-USER node
+# Run as the non-root numeric user created above (UID 1000, group 0).
+USER 1000:0
 
 # Liveness: the API answers on /api/status once the server is up.
 HEALTHCHECK --interval=30s --timeout=3s --start-period=10s --retries=3 \
