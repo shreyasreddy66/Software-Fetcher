@@ -524,6 +524,37 @@ select,
 .row--warning {
   box-shadow: inset 3px 0 var(--warning);
 }
+
+/* SPOCC audit: collapsible per-app grouping */
+.spocc-grouped .spocc-parent {
+  cursor: pointer;
+}
+.spocc-grouped .spocc-parent:hover {
+  background: var(--hover-bg);
+}
+.spocc-grouped .spocc-parent[aria-expanded='true'] {
+  background: var(--hover-bg);
+}
+.spocc-expand-hint {
+  color: var(--muted);
+  font-size: 11px;
+  white-space: nowrap;
+  text-align: right;
+}
+.spocc-version-row td {
+  background: var(--hover-bg);
+  border-bottom: 1px solid var(--row-line);
+}
+.spocc-version-row:hover td {
+  background: var(--hover-bg);
+}
+.spocc-version-cell {
+  padding-left: 42px !important;
+}
+.spocc-swid {
+  color: var(--muted);
+  font-size: 12px;
+}
 .repo-name {
   display: flex;
   align-items: center;

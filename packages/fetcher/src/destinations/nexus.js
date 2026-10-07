@@ -352,5 +352,8 @@ module.exports = {
   putFile,
   purgeOldVersions,
   appGroupOf,
+  versionOf,
   componentTimeMs,
+  listComponents,
+  pathSegmentsAfterPrefix,
 };
