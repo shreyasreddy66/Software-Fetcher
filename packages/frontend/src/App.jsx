@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigationItems, pageDetails } from './navigation.js';
+import UploadPage from './UploadPage.jsx';
 import {
   getPurgeStatus,
   getRunStatus,
@@ -1418,6 +1419,7 @@ export default function App() {
                   onRunAudit={runAudit}
                 />
               )}
+              {page === 'upload' && <UploadPage model={model} />}
               {page === 'guide' && <HelpGuide setPage={setPage} />}
             </>
           )}

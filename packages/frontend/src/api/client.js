@@ -94,3 +94,47 @@ export function triggerSpoccAudit(options) {
 export function getSpoccStatus(options) {
   return requestJson('/api/spocc-status', options);
 }
+
+// GET the list of all configured apps for the upload dropdown:
+// { apps: [{ id, name, nexusApp }] }.
+export function getApps(options) {
+  return requestJson('/api/apps', options);
+}
+
+// POST to check whether a file already exists in Nexus. Body: { app, filename }.
+// Returns { exists: boolean, url }.
+export function checkNexusFile({ app, filename, ...options } = {}) {
+  return requestJson('/api/nexus-check', {
+    ...options,
+    method: 'POST',
+    body: JSON.stringify({ app, filename }),
+  });
+}
+
+// POST a file to Nexus as multipart/form-data. Can't reuse requestJson because
+// the body is a FormData (fetch sets the multipart boundary itself). Pass
+// { overwrite: true } to PUT even when the file already exists. Returns
+// { ok, url, filename } (with skipped/exists when a non-overwrite upload hit an
+// existing file).
+export async function uploadToNexus({ app, file, overwrite = false, signal } = {}) {
+  const form = new FormData();
+  form.append('app', app);
+  form.append('file', file);
+
+  const path = `/api/dropzone-upload${overwrite ? '?overwrite=1' : ''}`;
+  const timeoutSignal = AbortSignal.timeout(300000);
+  const response = await fetch(path, {
+    method: 'POST',
+    body: form,
+    credentials: 'same-origin',
+    signal: signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal,
+  });
+
+  if (!response.ok) {
+    const body = await response.json().catch(() => ({}));
+    const err = new Error(body.error || `${response.status} ${response.statusText}`);
+    err.status = response.status;
+    throw err;
+  }
+  return response.json();
+}

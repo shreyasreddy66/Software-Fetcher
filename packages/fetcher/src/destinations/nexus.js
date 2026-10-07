@@ -349,6 +349,7 @@ module.exports = {
   deliver,
   buildObjectPath,
   resolveBaseUrl,
+  putFile,
   purgeOldVersions,
   appGroupOf,
   componentTimeMs,

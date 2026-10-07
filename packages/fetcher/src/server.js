@@ -1,11 +1,25 @@
 "use strict";
 
 const http = require("http");
+const https = require("https");
 const fs = require("fs");
 const path = require("path");
+const crypto = require("crypto");
+const { URL } = require("url");
 const fetcher = require("./fetcher");
 const state = require("./state");
 const spoccAudit = require("./spocc-audit");
+const nexus = require("./destinations/nexus");
+
+// Where multipart uploads are briefly written before being streamed to Nexus.
+// Reuses the fetcher's staging convention (packages/fetcher/state/staging).
+const UPLOAD_STAGING_DIR = path.resolve(__dirname, "..", "state", "staging");
+
+// Accepted installer extensions for drag-and-drop uploads. Mirrors the UI's
+// accept list; the server is the real gate.
+const ALLOWED_UPLOAD_EXT = new Set([
+  ".exe", ".msi", ".msp", ".dmg", ".pkg", ".tar", ".gz", ".tgz", ".zip",
+]);
 
 // The built React UI lives in packages/frontend/dist. server.js is at
 // packages/fetcher/src, so dist is ../../frontend/dist from here.
@@ -240,6 +254,342 @@ function nexusBrowseUrl(rawUrl) {
 }
 
 /**
+ * Resolve the currently enabled Nexus destination from config, or null if none
+ * is enabled. Used by the upload endpoints to find repo/prefix/layout.
+ */
+function enabledNexusDest() {
+  const config = fetcher.loadConfig();
+  return (
+    (config.destinations || []).find(
+      (d) => d.type === "nexus" && d.enabled !== false
+    ) || null
+  );
+}
+
+/**
+ * Return the Nexus connection context for uploads, or an { error, code } object
+ * if Nexus isn't usable (destination disabled, or NEXUS_URL unset). On success
+ * returns { dest, baseUrl, auth }.
+ */
+function nexusUploadContext() {
+  const dest = enabledNexusDest();
+  if (!dest) {
+    return {
+      error:
+        "Nexus is not configured. Enable the nexus destination in config/software.json and set NEXUS_URL, NEXUS_USERNAME, NEXUS_PASSWORD.",
+      code: 503,
+    };
+  }
+  const baseUrl = nexus.resolveBaseUrl(dest);
+  if (!baseUrl) {
+    return {
+      error:
+        "Nexus is not configured. Set the NEXUS_URL environment variable (and NEXUS_USERNAME / NEXUS_PASSWORD).",
+      code: 503,
+    };
+  }
+  const username = process.env.NEXUS_USERNAME || "";
+  const password = process.env.NEXUS_PASSWORD || "";
+  const auth = username ? `${username}:${password}` : null;
+  return { dest, baseUrl, auth };
+}
+
+/**
+ * Resolve the real Nexus app folder for a user-supplied `app` value. The UI
+ * sends either an entry id or its nexusApp; this validates it against config
+ * and returns the sanitized folder name actually used in the Nexus path.
+ * Returns null if the value matches no configured entry.
+ */
+function resolveConfiguredApp(appValue) {
+  if (typeof appValue !== "string" || !appValue) return null;
+  const config = fetcher.loadConfig();
+  for (const entry of config.software || []) {
+    const folder = entry.nexusApp || entry.id;
+    if (appValue === entry.id || appValue === folder) {
+      return folder;
+    }
+  }
+  return null;
+}
+
+/**
+ * Sanitize a single path segment (app folder or filename): reject traversal and
+ * anything outside [a-zA-Z0-9._+-]. Returns the value unchanged when safe, or
+ * null when it must be rejected.
+ */
+function safeSegment(value) {
+  if (typeof value !== "string" || !value) return null;
+  if (value.includes("..") || value.includes("/") || value.includes("\\")) {
+    return null;
+  }
+  if (!/^[a-zA-Z0-9._+-]+$/.test(value)) return null;
+  return value;
+}
+
+/**
+ * Build the Nexus content URL for an uploaded file. Uses the dest's prefix
+ * (default "software") under its repo, as {baseUrl}/repository/{repo}/{prefix}/{app}/{file}.
+ */
+function uploadTargetUrl(baseUrl, dest, appFolder, filename) {
+  const repo = dest.repo || "software-installers";
+  const prefix = (dest.prefix || "software").replace(/^\/+|\/+$/g, "");
+  const segs = [prefix, appFolder, filename]
+    .filter(Boolean)
+    .map((s) => encodeURIComponent(s));
+  return `${baseUrl}/repository/${encodeURIComponent(repo)}/${segs.join("/")}`;
+}
+
+/**
+ * HEAD a Nexus URL to see whether the file already exists. Resolves
+ * { exists, statusCode }. 200/204 => exists; 404 => not; other => throws.
+ */
+function nexusHead(targetUrl, auth) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(targetUrl);
+    const client = u.protocol === "http:" ? http : https;
+    const headers = {};
+    if (auth) {
+      headers.Authorization = "Basic " + Buffer.from(auth).toString("base64");
+    }
+    const req = client.request(targetUrl, { method: "HEAD", headers }, (res) => {
+      const code = res.statusCode;
+      res.resume(); // drain
+      if (code === 200 || code === 204) return resolve({ exists: true, statusCode: code });
+      if (code === 404) return resolve({ exists: false, statusCode: code });
+      reject(new Error(`Nexus HEAD ${targetUrl} returned HTTP ${code}`));
+    });
+    req.on("error", reject);
+    req.end();
+  });
+}
+
+/**
+ * Minimal streaming multipart/form-data parser for a single file upload plus
+ * simple text fields. Writes the file part to disk as it arrives (never buffers
+ * the whole body in memory) so 100+ MB installers stream through.
+ *
+ * Resolves { fields, filePath, filename } where fields holds the non-file text
+ * parts (e.g. { app }). Rejects on malformed input. The caller owns cleanup of
+ * filePath / its staging dir.
+ */
+function parseMultipartToFile(req, boundary) {
+  return new Promise((resolve, reject) => {
+    const unique = `${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}`;
+    const stageDir = path.join(UPLOAD_STAGING_DIR, "upload-" + unique);
+    fs.mkdirSync(stageDir, { recursive: true });  // nosemgrep: eslint.detect-non-literal-fs-filename
+
+    const boundaryBuf = Buffer.from("--" + boundary);
+    const CRLF = Buffer.from("\r\n");
+
+    const fields = {};
+    let filename = null;
+    let filePath = null;
+    let writeStream = null;
+
+    let buffer = Buffer.alloc(0);
+    // Parser state: "preamble" (before first boundary), "headers" (reading a
+    // part's headers), "file" (streaming a file part body to disk), "field"
+    // (buffering a small text field body), "done".
+    let mode = "preamble";
+    let currentField = null; // { name, chunks } when buffering a text field
+    let finished = false;
+
+    function fail(err) {
+      if (finished) return;
+      finished = true;
+      try { if (writeStream) writeStream.destroy(); } catch (_) {}
+      cleanupStageDir(stageDir);
+      reject(err);
+    }
+
+    function indexOfBuf(hay, needle, from) {
+      return hay.indexOf(needle, from);
+    }
+
+    // Process whatever is in `buffer` as far as possible without blocking the
+    // stream. For the file part we flush all-but-the-last-(boundary length)
+    // bytes to disk so a boundary split across chunks is still detected.
+    function pump(isEnd) {
+      /* eslint-disable no-constant-condition */
+      while (true) {
+        if (mode === "preamble") {
+          const idx = indexOfBuf(buffer, boundaryBuf, 0);
+          if (idx === -1) {
+            // Keep a tail that might contain a partial boundary.
+            if (buffer.length > boundaryBuf.length) {
+              buffer = buffer.slice(buffer.length - boundaryBuf.length);
+            }
+            return;
+          }
+          buffer = buffer.slice(idx + boundaryBuf.length);
+          mode = "afterBoundary";
+          continue;
+        }
+
+        if (mode === "afterBoundary") {
+          // Either "--" (final boundary) or CRLF then part headers.
+          if (buffer.length < 2) return;
+          if (buffer[0] === 0x2d && buffer[1] === 0x2d) {
+            mode = "done";
+            return;
+          }
+          // Expect CRLF.
+          const nl = indexOfBuf(buffer, CRLF, 0);
+          if (nl !== 0) {
+            if (buffer.length < 2) return;
+          }
+          buffer = buffer.slice(2); // drop the CRLF after the boundary
+          mode = "headers";
+          continue;
+        }
+
+        if (mode === "headers") {
+          const sep = indexOfBuf(buffer, Buffer.from("\r\n\r\n"), 0);
+          if (sep === -1) return; // need more data
+          const headerBlock = buffer.slice(0, sep).toString("utf8");
+          buffer = buffer.slice(sep + 4);
+
+          const disp = headerBlock
+            .split("\r\n")
+            .find((l) => /^content-disposition:/i.test(l)) || "";
+          const nameMatch = disp.match(/name="([^"]*)"/i);
+          const fileMatch = disp.match(/filename="([^"]*)"/i);
+          const partName = nameMatch ? nameMatch[1] : null;
+
+          if (fileMatch) {
+            filename = path.basename(fileMatch[1].replace(/\\/g, "/"));
+            filePath = path.join(stageDir, filename || "upload.bin");
+            writeStream = fs.createWriteStream(filePath);  // nosemgrep: eslint.detect-non-literal-fs-filename
+            writeStream.on("error", fail);
+            mode = "file";
+          } else {
+            currentField = { name: partName, chunks: [] };
+            mode = "field";
+          }
+          continue;
+        }
+
+        if (mode === "file" || mode === "field") {
+          const idx = indexOfBuf(buffer, boundaryBuf, 0);
+          if (idx === -1) {
+            // No boundary yet. Flush everything except a possible partial
+            // boundary + its leading CRLF at the tail.
+            const keep = boundaryBuf.length + 2;
+            if (buffer.length > keep) {
+              const flush = buffer.slice(0, buffer.length - keep);
+              if (mode === "file") writeStream.write(flush);
+              else currentField.chunks.push(flush);
+              buffer = buffer.slice(buffer.length - keep);
+            }
+            return;
+          }
+          // The boundary is preceded by a CRLF that belongs to the delimiter,
+          // not the content — drop it.
+          let end = idx;
+          if (end >= 2 && buffer[end - 2] === 0x0d && buffer[end - 1] === 0x0a) {
+            end -= 2;
+          }
+          const content = buffer.slice(0, end);
+          if (mode === "file") {
+            writeStream.write(content);
+          } else {
+            currentField.chunks.push(content);
+            fields[currentField.name] = Buffer.concat(currentField.chunks).toString("utf8");
+            currentField = null;
+          }
+          buffer = buffer.slice(idx + boundaryBuf.length);
+          if (mode === "file") {
+            // Close the file stream before moving on.
+            writeStream.end();
+            writeStream = null;
+          }
+          mode = "afterBoundary";
+          continue;
+        }
+
+        if (mode === "done") return;
+        return;
+      }
+    }
+
+    req.on("data", (chunk) => {
+      if (finished) return;
+      buffer = Buffer.concat([buffer, chunk]);
+      try {
+        pump(false);
+      } catch (err) {
+        fail(err);
+      }
+    });
+
+    req.on("end", () => {
+      if (finished) return;
+      try {
+        pump(true);
+      } catch (err) {
+        return fail(err);
+      }
+      const done = () => {
+        if (finished) return;
+        finished = true;
+        resolve({ fields, filePath, filename, stageDir });
+      };
+      if (writeStream) {
+        writeStream.end(done);
+        writeStream = null;
+      } else {
+        done();
+      }
+    });
+
+    req.on("error", fail);
+  });
+}
+
+/**
+ * Remove an upload staging directory, best-effort. On Windows the OS can hold
+ * the file handle for a brief moment after the Nexus read stream ends, so a
+ * first synchronous rmSync may fail with EBUSY/EPERM; retry a couple of times
+ * on a short delay before giving up quietly.
+ */
+function cleanupStageDir(dir, attempt = 0) {
+  try {
+    fs.rmSync(dir, { recursive: true, force: true });  // nosemgrep: eslint.detect-non-literal-fs-filename
+  } catch (_) {
+    if (attempt < 3) {
+      setTimeout(() => cleanupStageDir(dir, attempt + 1), 150);
+    }
+  }
+}
+
+/** Read a request body fully as a UTF-8 string (for small JSON bodies). */
+function readJsonBody(req, maxBytes = 1 << 20) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on("data", (c) => {
+      size += c.length;
+      if (size > maxBytes) {
+        reject(new Error("Request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on("end", () => {
+      const raw = Buffer.concat(chunks).toString("utf8");
+      if (!raw.trim()) return resolve({});
+      try {
+        resolve(JSON.parse(raw));
+      } catch (err) {
+        reject(new Error("Invalid JSON body"));
+      }
+    });
+    req.on("error", reject);
+  });
+}
+
+/**
  * Start the JSON API server for the React dashboard.
  *
  * This server is a pure JSON API — the UI is the React app in
@@ -414,6 +764,106 @@ function serve(port = 8787, host = "127.0.0.1") {
         return sendJson(res, 200, { auditing: auditing || spoccAudit.isAuditing(), lastAudit });
       }
 
+      // List every configured software entry for the upload dropdown.
+      if (req.url === "/api/apps" && req.method === "GET") {
+        const config = fetcher.loadConfig();
+        const apps = (config.software || []).map((e) => ({
+          id: e.id,
+          name: e.name,
+          nexusApp: e.nexusApp || e.id,
+        }));
+        return sendJson(res, 200, { apps });
+      }
+
+      // Check whether a file already exists in Nexus (HEAD). Body: { app, filename }.
+      if (req.url.split("?")[0] === "/api/nexus-check" && req.method === "POST") {
+        const ctx = nexusUploadContext();
+        if (ctx.error) return sendJson(res, ctx.code, { error: ctx.error });
+        readJsonBody(req)
+          .then(async (body) => {
+            const appFolder = resolveConfiguredApp(body.app);
+            if (!appFolder) {
+              return sendJson(res, 400, { error: "Unknown app. Pick a configured software entry." });
+            }
+            const safeApp = safeSegment(appFolder);
+            const safeName = safeSegment(path.basename(String(body.filename || "")));
+            if (!safeApp || !safeName) {
+              return sendJson(res, 400, { error: "Invalid app or filename." });
+            }
+            const url = uploadTargetUrl(ctx.baseUrl, ctx.dest, safeApp, safeName);
+            try {
+              const { exists } = await nexusHead(url, ctx.auth);
+              return sendJson(res, 200, { exists, url });
+            } catch (err) {
+              return sendJson(res, 502, { error: `Nexus check failed: ${err.message}` });
+            }
+          })
+          .catch((err) => sendJson(res, 400, { error: err.message }));
+        return;
+      }
+
+      // Multipart file upload, streamed through a temp file to Nexus.
+      if (req.url.split("?")[0] === "/api/dropzone-upload" && req.method === "POST") {
+        const ctx = nexusUploadContext();
+        if (ctx.error) return sendJson(res, ctx.code, { error: ctx.error });
+
+        const contentType = req.headers["content-type"] || "";
+        const m = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
+        if (!/multipart\/form-data/i.test(contentType) || !m) {
+          return sendJson(res, 400, { error: "Expected multipart/form-data with a boundary." });
+        }
+        const boundary = (m[1] || m[2]).trim();
+
+        let stageDirToClean = null;
+        parseMultipartToFile(req, boundary)
+          .then(async ({ fields, filePath, filename, stageDir }) => {
+            stageDirToClean = stageDir;
+            if (!filePath || !filename) {
+              return sendJson(res, 400, { error: "No file part found in the upload." });
+            }
+
+            const appFolder = resolveConfiguredApp(fields.app);
+            if (!appFolder) {
+              return sendJson(res, 400, { error: "Unknown app. Pick a configured software entry." });
+            }
+            const safeApp = safeSegment(appFolder);
+            const safeName = safeSegment(path.basename(filename));
+            if (!safeApp || !safeName) {
+              return sendJson(res, 400, { error: "Invalid app or filename (illegal characters)." });
+            }
+            const ext = path.extname(safeName).toLowerCase();
+            if (!ALLOWED_UPLOAD_EXT.has(ext)) {
+              return sendJson(res, 400, { error: `File type ${ext || "(none)"} is not allowed.` });
+            }
+
+            const overwrite = /[?&]overwrite=(1|true)\b/.test(req.url);
+            const url = uploadTargetUrl(ctx.baseUrl, ctx.dest, safeApp, safeName);
+
+            if (!overwrite) {
+              try {
+                const { exists } = await nexusHead(url, ctx.auth);
+                if (exists) {
+                  return sendJson(res, 200, { ok: true, skipped: true, exists: true, url, filename: safeName });
+                }
+              } catch (_) {
+                // HEAD failed (e.g. method not allowed) — fall through and PUT.
+              }
+            }
+
+            await nexus.putFile(url, filePath, ctx.auth);
+            logger.info(`Dashboard: uploaded ${safeName} to Nexus (${safeApp}).`);
+            return sendJson(res, 200, { ok: true, url, filename: safeName });
+          })
+          .catch((err) => {
+            logger.error(`Dashboard upload failed: ${err.message}`);
+            if (!res.headersSent) sendJson(res, 500, { error: err.message });
+          })
+          .finally(() => {
+            if (stageDirToClean) cleanupStageDir(stageDirToClean);
+          });
+        return;
+      }
+
       if (req.url === "/api/status") {
         return sendJson(res, 200, buildModel());
       }
@@ -448,6 +898,9 @@ function serve(port = 8787, host = "127.0.0.1") {
             "/api/purge-status",
             "/api/spocc/run",
             "/api/spocc-status",
+            "/api/apps",
+            "/api/nexus-check",
+            "/api/dropzone-upload",
           ],
         });
       }
