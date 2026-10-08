@@ -32,3 +32,6 @@ gl-*-report*.json
 
 # Local acceptance-criteria / implementation planning docs (not source).
 docs/ac-*.md
+
+# Workflow run artifacts (plans, reviews, rationale) — internal scaffolding, not source.
+.agents/

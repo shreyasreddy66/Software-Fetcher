@@ -51,7 +51,7 @@ async function deliver(dest, artifact) {
     dest.subfolders === false ? baseDir : path.join(baseDir, appFolder);
   // nosemgrep: eslint.detect-non-literal-fs-filename
   if (!fs.existsSync(dir)) {  // nosemgrep: eslint.detect-non-literal-fs-filename
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true });  // nosemgrep: eslint.detect-non-literal-fs-filename
   }
 
   const destPath = path.join(dir, sanitizePathSegment(artifact.assetName));

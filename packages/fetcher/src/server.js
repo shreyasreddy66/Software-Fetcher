@@ -836,7 +836,8 @@ function serve(port = 8787, host = "127.0.0.1") {
               return sendJson(res, 400, { error: `File type ${ext || "(none)"} is not allowed.` });
             }
 
-            const overwrite = /[?&]overwrite=(1|true)\b/.test(req.url);
+            const overwriteParam = new URLSearchParams(req.url.split("?")[1] || "").get("overwrite");
+            const overwrite = overwriteParam === "1" || overwriteParam === "true";
             const url = uploadTargetUrl(ctx.baseUrl, ctx.dest, safeApp, safeName);
 
             if (!overwrite) {
