@@ -68,12 +68,12 @@ function saveAudit(result) {
 }
 
 /**
- * Collect the apps to audit: config entries that currently have a Nexus
- * delivery recorded in state. Each becomes { id, name, swid, version }.
- * Apps without a Nexus delivery (folder-only, detect-only, manual, or never
- * fetched) are skipped — the audit is about "software in Nexus".
+ * Fallback collector (no live Nexus query): one entry per config app that has
+ * a Nexus delivery recorded in state, at its single tracked fetchedVersion.
+ * Used when the Nexus repo can't be listed (e.g. simulated mode / no network).
+ * Each becomes { id, name, depName, swid, version }.
  */
-function collectNexusApps(config, st) {
+function collectTrackedNexusApps(config, st) {
   const apps = [];
   for (const entry of config.software || []) {
     const s = state.get(st, entry.id) || {};
@@ -85,8 +85,6 @@ function collectNexusApps(config, st) {
     apps.push({
       id: entry.id,
       name: entry.name,
-      // The dependency name spocc sees. Use the Nexus app slug so it is stable
-      // and meaningful; fall back to the entry id.
       depName: entry.nexusApp || entry.id,
       swid: entry.swid ? String(entry.swid) : null,
       version: s.fetchedVersion,
@@ -96,25 +94,141 @@ function collectNexusApps(config, st) {
 }
 
 /**
- * Build a synthetic package.json object that spocc-check can audit:
- *   dependencies: { <depName>: <version> }
- *   swapids:      { <depName>: <swid> }   (only for apps that have a swid)
+ * Extract a version string from a component path's filename when the layout has
+ * no explicit <version> segment (e.g. "${prefix}/${app}/${file}"). Pulls the
+ * first x.y[.z...] sequence out of the installer filename. Returns null if none.
  */
-function buildSyntheticPackageJson(apps) {
-  const dependencies = {};
-  const swapids = {};
-  for (const app of apps) {
-    dependencies[app.depName] = app.version;
-    if (app.swid) swapids[app.depName] = app.swid;
+function versionFromFilename(filename) {
+  if (!filename) return null;
+  const m = String(filename).match(/(\d+(?:\.\d+)+)/);
+  return m ? m[1] : null;
+}
+
+/**
+ * Enumerate EVERY version of each app actually present in the Nexus repo (not
+ * just the one the fetcher last tracked). Lists all components, groups them by
+ * app folder, and derives a version per component from the layout's <version>
+ * segment or, failing that, the installer filename.
+ *
+ * Returns one entry per (app, version):
+ *   { id, name, depName, swid, version, nexusPath }
+ * `id`/`name`/`swid` come from the matching config entry (joined by the Nexus
+ * app folder); unmatched folders still get audited using the folder as name.
+ *
+ * Throws if Nexus can't be reached/listed, so the caller can fall back.
+ */
+async function collectNexusVersions(config) {
+  const nexus = require("./destinations/nexus");
+  const dest = (config.destinations || []).find(
+    (d) => d.type === "nexus" && d.enabled !== false
+  );
+  if (!dest) throw new Error("No enabled Nexus destination to audit.");
+
+  const baseUrl = nexus.resolveBaseUrl(dest);
+  if (!baseUrl) throw new Error("Nexus base URL not configured (NEXUS_URL).");
+  if (!dest.repo) throw new Error('Nexus destination is missing "repo".');
+
+  const username = process.env.NEXUS_USERNAME || "";
+  const password = process.env.NEXUS_PASSWORD || "";
+  const auth = username ? `${username}:${password}` : null;
+
+  // Map each configured app's Nexus folder -> its config metadata, so we can
+  // join Nexus contents back to id/name/swid.
+  const byFolder = new Map();
+  for (const entry of config.software || []) {
+    const folder = entry.nexusApp || entry.id;
+    byFolder.set(folder, {
+      id: entry.id,
+      name: entry.name,
+      depName: folder,
+      swid: entry.swid ? String(entry.swid) : null,
+    });
   }
-  return {
-    name: "software-fetcher-nexus-inventory",
-    version: "1.0.0",
-    description:
-      "Synthetic inventory of Nexus-delivered installers, generated for a SPOCC dependency audit.",
-    dependencies,
-    swapids,
-  };
+
+  const components = await nexus.listComponents(baseUrl, dest.repo, auth);
+
+  const entries = [];
+  const seen = new Set(); // de-dupe by app+version
+  for (const c of components) {
+    const folder = nexus.appGroupOf(c, dest.prefix);
+    const meta = byFolder.get(folder) || {
+      id: folder,
+      name: folder,
+      depName: folder,
+      swid: null,
+    };
+
+    // Prefer the explicit <version> path segment; else parse the filename.
+    const assets = Array.isArray(c.assets) ? c.assets : [];
+    const assetPath = (c.name || (assets[0] && assets[0].path) || "");
+    const fileName = assetPath.split("/").filter(Boolean).pop() || "";
+    const version =
+      nexus.versionOf(c, dest.prefix) || versionFromFilename(fileName);
+
+    if (!version) continue; // can't audit a version we can't identify
+
+    const key = `${meta.depName}@${version}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+
+    entries.push({
+      id: meta.id,
+      name: meta.name,
+      depName: meta.depName,
+      swid: meta.swid,
+      version,
+      nexusPath: assetPath || null,
+    });
+  }
+
+  return entries;
+}
+
+/**
+ * Build one or more synthetic package.json objects that spocc-check can audit.
+ *
+ * A package.json `dependencies` object is keyed by name, so it can hold only
+ * ONE version per app. To audit multiple versions of the same app (e.g. four
+ * Firefox versions in Nexus), we spread versions across multiple files: file[0]
+ * gets each app's 1st version, file[1] each app's 2nd version, and so on. The
+ * number of files equals the largest per-app version count. Each file also
+ * carries the matching `swapids` for the apps it includes.
+ *
+ * @param {Array} entries  one item per (app, version): { depName, version, swid }
+ * @returns {Array<object>} synthetic package.json objects
+ */
+function buildSyntheticPackageJsons(entries) {
+  // Group versions by dependency name.
+  const byDep = new Map();
+  for (const e of entries) {
+    if (!byDep.has(e.depName)) byDep.set(e.depName, []);
+    byDep.get(e.depName).push(e);
+  }
+
+  const maxVersions = Math.max(0, ...Array.from(byDep.values(), (v) => v.length));
+  const files = [];
+  for (let slot = 0; slot < maxVersions; slot++) {
+    const dependencies = {};
+    const swapids = {};
+    for (const [depName, versions] of byDep) {
+      const e = versions[slot];
+      if (!e) continue; // this app has fewer versions than this slot
+      dependencies[depName] = e.version;
+      if (e.swid) swapids[depName] = e.swid;
+    }
+    if (Object.keys(dependencies).length === 0) continue;
+    files.push({
+      name: `software-fetcher-nexus-inventory-${slot + 1}`,
+      version: "1.0.0",
+      description:
+        "Synthetic inventory of Nexus-delivered installers (version slot " +
+        (slot + 1) +
+        "), generated for a SPOCC dependency audit.",
+      dependencies,
+      swapids,
+    });
+  }
+  return files;
 }
 
 // Single in-process audit lock so overlapping triggers (scheduler + UI) can't
@@ -157,9 +271,24 @@ async function runAudit() {
 
     const config = fetcher.loadConfig();
     const st = state.load();
-    const apps = collectNexusApps(config, st);
 
-    if (apps.length === 0) {
+    // Enumerate EVERY version of each app actually in Nexus (so e.g. four
+    // Firefox versions each get their own status). Fall back to the single
+    // tracked version per app when the repo can't be listed (simulated mode,
+    // no network, or Nexus unreachable).
+    let entries;
+    try {
+      entries = await collectNexusVersions(config);
+      logger.info(`SPOCC audit: found ${entries.length} app-version(s) in Nexus.`);
+    } catch (err) {
+      logger.warn(
+        `SPOCC audit: could not list Nexus versions (${err.message}); ` +
+          "falling back to tracked versions from state."
+      );
+      entries = collectTrackedNexusApps(config, st);
+    }
+
+    if (entries.length === 0) {
       const note = "No software with a Nexus delivery to audit yet. Run a fetch cycle first.";
       logger.warn(`SPOCC audit: ${note}`);
       const result = { lastRunAt: new Date().toISOString(), simulated: isSimulated(), apps: [], note };
@@ -167,24 +296,30 @@ async function runAudit() {
       return result;
     }
 
-    // Write the synthetic package.json to a temp dir spocc can read.
+    // Build one synthetic package.json per version-slot (so repeated apps get
+    // audited at every version), and write them all to a temp dir.
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "spocc-audit-"));
-    const pkgPath = path.join(tmpDir, "package.json");
-    const pkg = buildSyntheticPackageJson(apps);
-    fs.writeFileSync(pkgPath, JSON.stringify(pkg, null, 2), "utf8");  // nosemgrep: eslint.detect-non-literal-fs-filename
+    const pkgs = buildSyntheticPackageJsons(entries);
+    const pkgPaths = pkgs.map((pkg, i) => {
+      const p = path.join(tmpDir, `package-${i + 1}.json`);
+      fs.writeFileSync(p, JSON.stringify(pkg, null, 2), "utf8");  // nosemgrep: eslint.detect-non-literal-fs-filename
+      return p;
+    });
 
     const simulated = isSimulated();
     const token = process.env.SPOCC_API_TOKEN || "";
+    const appCount = new Set(entries.map((e) => e.depName)).size;
     logger.info(
-      `SPOCC audit: auditing ${apps.length} Nexus app(s)` +
+      `SPOCC audit: auditing ${entries.length} version(s) across ${appCount} app(s) ` +
+        `(${pkgPaths.length} inventory file(s))` +
         (simulated ? " in simulated mode (canned data, no token)." : " against the live SPOCC API.")
     );
 
     // ExecuteSPOCCCheck(packageJsonPaths[], includeDevDependencies, token, isSimulated)
     // We only put apps under "dependencies", so includeDevDependencies=false.
-    const spoccResults = await SPOCC.ExecuteSPOCCCheck([pkgPath], false, token, simulated);
+    const spoccResults = await SPOCC.ExecuteSPOCCCheck(pkgPaths, false, token, simulated);
 
-    const auditedApps = mapResults(spoccResults, apps);
+    const auditedApps = mapResults(spoccResults, entries);
     const result = {
       lastRunAt: new Date().toISOString(),
       simulated,
@@ -223,9 +358,16 @@ async function runAudit() {
  *       spoccName, approvalStatus, disapprovalReason, approvedVersions,
  *       isLatestVersionUsed } ] } ] }
  */
-function mapResults(spoccResults, apps) {
-  // Index our app metadata by the dependency name spocc echoes back.
-  const byDep = new Map(apps.map((a) => [a.depName, a]));
+function mapResults(spoccResults, entries) {
+  // Join SPOCC results back to our metadata by dependency name + version, so
+  // each audited version maps to the right (app, version) entry. Fall back to a
+  // name-only match when a version isn't echoed back.
+  const byDepVersion = new Map();
+  const byDep = new Map();
+  for (const e of entries) {
+    byDepVersion.set(`${e.depName}@${e.version}`, e);
+    if (!byDep.has(e.depName)) byDep.set(e.depName, e);
+  }
 
   // Flatten every dependency result across all package.json files + dep types.
   const flat = [];
@@ -238,14 +380,27 @@ function mapResults(spoccResults, apps) {
   }
 
   const rows = [];
+  const rowKeys = new Set(); // de-dupe identical (dep, version) results
   for (const r of flat) {
-    const app = byDep.get(r.dependencyName);
+    const version = r.version || null;
+    const meta =
+      byDepVersion.get(`${r.dependencyName}@${version}`) ||
+      byDep.get(r.dependencyName) ||
+      null;
+
+    const rowVersion = version || (meta ? meta.version : null);
+    const dedupeKey = `${r.dependencyName}@${rowVersion}`;
+    if (rowKeys.has(dedupeKey)) continue;
+    rowKeys.add(dedupeKey);
+
     rows.push({
-      id: app ? app.id : r.dependencyName,
-      name: app ? app.name : r.dependencyName,
+      // Unique per (app, version) so the UI can key and show each version row.
+      id: meta ? `${meta.id}@${rowVersion}` : dedupeKey,
+      appId: meta ? meta.id : r.dependencyName,
+      name: meta ? meta.name : r.dependencyName,
       depName: r.dependencyName,
-      version: r.version || (app ? app.version : null),
-      swid: r.swid || (app ? app.swid : null) || null,
+      version: rowVersion,
+      swid: r.swid || (meta ? meta.swid : null) || null,
       spoccName: r.spoccName || null,
       approvalStatus: r.approvalStatus || "unknown",
       disapprovalReason: r.disapprovalReason || null,
@@ -261,7 +416,14 @@ function mapResults(spoccResults, apps) {
     });
   }
 
-  rows.sort((a, b) => a.name.localeCompare(b.name));
+  // Sort by app name, then version within an app, so an app's versions group
+  // together in the UI.
+  const { compareSemver } = require("./sources/json-feed");
+  rows.sort((a, b) => {
+    const n = a.name.localeCompare(b.name);
+    if (n !== 0) return n;
+    return compareSemver(b.version || "", a.version || ""); // newest first
+  });
   return rows;
 }
 

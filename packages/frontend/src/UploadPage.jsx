@@ -1,0 +1,448 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { checkNexusFile, getApps, uploadToNexus } from './api/client.js';
+
+// Mirrors the server's ALLOWED_UPLOAD_EXT. The server is the real gate; this is
+// a client-side convenience filter + the <input accept> list.
+const ACCEPT_ATTR = '.exe,.msi,.msp,.dmg,.pkg,.tar,.tar.gz,.tgz,.zip';
+const ALLOWED_EXT = ['.exe', '.msi', '.msp', '.dmg', '.pkg', '.tar.gz', '.tgz', '.tar', '.zip'];
+
+function hasAllowedExt(name) {
+  const lower = name.toLowerCase();
+  return ALLOWED_EXT.some((ext) => lower.endsWith(ext));
+}
+
+function formatBytes(bytes) {
+  if (!Number.isFinite(bytes)) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  const units = ['KB', 'MB', 'GB', 'TB'];
+  let value = bytes / 1024;
+  let i = 0;
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024;
+    i += 1;
+  }
+  return `${value.toFixed(value < 10 ? 1 : 0)} ${units[i]}`;
+}
+
+let fileIdCounter = 0;
+function nextId() {
+  fileIdCounter += 1;
+  return `f${Date.now().toString(36)}-${fileIdCounter}`;
+}
+
+// A Calcite <calcite-select> doesn't emit a React synthetic event; subscribe to
+// its calciteSelectChange event via a ref so React state stays in sync.
+function AppSelect({ apps, value, disabled, onChange }) {
+  const ref = useRef(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return undefined;
+    const handler = () => onChange(el.value);
+    el.addEventListener('calciteSelectChange', handler);
+    return () => el.removeEventListener('calciteSelectChange', handler);
+  }, [onChange]);
+
+  // Keep the custom element's value attribute in sync with React state.
+  useEffect(() => {
+    if (ref.current && value != null) ref.current.value = value;
+  }, [value]);
+
+  return (
+    <calcite-select
+      ref={ref}
+      label="Destination app folder"
+      scale="s"
+      disabled={disabled || undefined}
+    >
+      <calcite-option value="" selected={!value || undefined}>
+        Select app…
+      </calcite-option>
+      {apps.map((app) => (
+        <calcite-option key={app.id} value={app.id} selected={value === app.id || undefined}>
+          {app.name}
+        </calcite-option>
+      ))}
+    </calcite-select>
+  );
+}
+
+function statusVisual(item) {
+  switch (item.status) {
+    case 'uploading':
+      return { icon: null, tone: 'brand', text: 'Uploading…' };
+    case 'uploaded':
+      return { icon: 'check-circle', tone: 'success', text: 'Uploaded' };
+    case 'exists':
+      return { icon: 'information', tone: 'info', text: 'Already in Nexus' };
+    case 'failed':
+      return { icon: 'exclamation-mark-triangle', tone: 'danger', text: item.error || 'Failed' };
+    default:
+      return { icon: 'pause', tone: 'neutral', text: 'Pending' };
+  }
+}
+
+export default function UploadPage({ model }) {
+  const nexusAvailable = !!model?.nexusRetention?.available;
+
+  const [apps, setApps] = useState([]);
+  const [appsError, setAppsError] = useState(null);
+  const [items, setItems] = useState([]); // { id, file, app, status, url, error }
+  const [overwrite, setOverwrite] = useState(false);
+  const [batch, setBatch] = useState(null); // { current, total } during Upload All
+  const [dragActive, setDragActive] = useState(false);
+  const [summary, setSummary] = useState(null);
+
+  const inputRef = useRef(null);
+  const dragDepth = useRef(0);
+  const itemsRef = useRef(items);
+  useEffect(() => {
+    itemsRef.current = items;
+  }, [items]);
+
+  useEffect(() => {
+    let cancelled = false;
+    getApps()
+      .then((data) => {
+        if (!cancelled) setApps(data.apps || []);
+      })
+      .catch((err) => {
+        if (!cancelled) setAppsError(err.message);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const addFiles = useCallback((fileList) => {
+    const incoming = Array.from(fileList || []);
+    if (incoming.length === 0) return;
+    const accepted = [];
+    const rejected = [];
+    for (const file of incoming) {
+      if (hasAllowedExt(file.name)) accepted.push(file);
+      else rejected.push(file.name);
+    }
+    if (accepted.length) {
+      setItems((current) => [
+        ...current,
+        ...accepted.map((file) => ({
+          id: nextId(),
+          file,
+          app: '',
+          status: 'pending',
+          url: null,
+          error: null,
+        })),
+      ]);
+    }
+    if (rejected.length) {
+      setSummary({
+        tone: 'danger',
+        message: `Rejected ${rejected.length} unsupported file${rejected.length === 1 ? '' : 's'}: ${rejected.join(', ')}. Allowed: ${ACCEPT_ATTR}`,
+      });
+    }
+  }, []);
+
+  const onDrop = useCallback(
+    (event) => {
+      event.preventDefault();
+      dragDepth.current = 0;
+      setDragActive(false);
+      if (!nexusAvailable) return;
+      addFiles(event.dataTransfer?.files);
+    },
+    [addFiles, nexusAvailable],
+  );
+
+  const onDragOver = useCallback((event) => {
+    event.preventDefault();
+  }, []);
+
+  const onDragEnter = useCallback(
+    (event) => {
+      event.preventDefault();
+      if (!nexusAvailable) return;
+      dragDepth.current += 1;
+      setDragActive(true);
+    },
+    [nexusAvailable],
+  );
+
+  const onDragLeave = useCallback((event) => {
+    event.preventDefault();
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragActive(false);
+  }, []);
+
+  const openPicker = useCallback(() => {
+    if (nexusAvailable) inputRef.current?.click();
+  }, [nexusAvailable]);
+
+  const onInputChange = useCallback(
+    (event) => {
+      addFiles(event.target.files);
+      event.target.value = ''; // allow re-selecting the same file
+    },
+    [addFiles],
+  );
+
+  const setItemApp = useCallback((id, app) => {
+    setItems((current) => current.map((it) => (it.id === id ? { ...it, app } : it)));
+  }, []);
+
+  const removeItem = useCallback((id) => {
+    setItems((current) => current.filter((it) => it.id !== id));
+  }, []);
+
+  const clearAll = useCallback(() => {
+    setItems([]);
+    setSummary(null);
+  }, []);
+
+  const patchItem = useCallback((id, patch) => {
+    setItems((current) => current.map((it) => (it.id === id ? { ...it, ...patch } : it)));
+  }, []);
+
+  // Upload a single staged item. Returns a result tag used for the batch
+  // summary: 'uploaded' | 'exists' | 'failed'.
+  const uploadOne = useCallback(
+    async (item) => {
+      if (!item.app) {
+        patchItem(item.id, { status: 'failed', error: 'Pick a destination app first.' });
+        return 'failed';
+      }
+      patchItem(item.id, { status: 'uploading', error: null });
+      try {
+        if (!overwrite) {
+          const check = await checkNexusFile({ app: item.app, filename: item.file.name });
+          if (check.exists) {
+            patchItem(item.id, { status: 'exists', url: check.url });
+            return 'exists';
+          }
+        }
+        const result = await uploadToNexus({ app: item.app, file: item.file, overwrite });
+        if (result.skipped && result.exists) {
+          patchItem(item.id, { status: 'exists', url: result.url });
+          return 'exists';
+        }
+        patchItem(item.id, { status: 'uploaded', url: result.url });
+        return 'uploaded';
+      } catch (err) {
+        patchItem(item.id, { status: 'failed', error: err.message });
+        return 'failed';
+      }
+    },
+    [overwrite, patchItem],
+  );
+
+  const uploadAll = useCallback(async () => {
+    const queue = itemsRef.current
+      .filter((it) => it.status === 'pending' || it.status === 'failed')
+      .map((it) => it.id);
+    if (queue.length === 0) return;
+    setSummary(null);
+    const totals = { uploaded: 0, exists: 0, failed: 0 };
+    for (let i = 0; i < queue.length; i += 1) {
+      setBatch({ current: i + 1, total: queue.length });
+      // Re-read the item from the latest state so the current app selection is used.
+      const latest = itemsRef.current.find((it) => it.id === queue[i]);
+      if (!latest) continue;
+      const tag = await uploadOne(latest);
+      totals[tag] += 1;
+    }
+    setBatch(null);
+    setSummary({
+      tone: totals.failed ? 'warning' : 'success',
+      message: `${totals.uploaded} uploaded, ${totals.failed} failed, ${totals.exists} already existed.`,
+    });
+  }, [uploadOne]);
+
+  const pendingCount = useMemo(
+    () => items.filter((it) => it.status === 'pending' || it.status === 'failed').length,
+    [items],
+  );
+  const busy = batch != null;
+
+  return (
+    <section className="surface">
+      <div className="section-heading">
+        <div>
+          <span className="eyebrow">Manual delivery</span>
+          <h2>Upload to Nexus</h2>
+        </div>
+      </div>
+
+      {!nexusAvailable && (
+        <calcite-notice open icon="exclamation-mark-triangle" kind="warning" scale="m">
+          <div slot="title">Nexus is not configured</div>
+          <div slot="message">
+            Enable the nexus destination in <span className="mono">config/software.json</span> and set
+            the <span className="mono">NEXUS_URL</span>, <span className="mono">NEXUS_USERNAME</span>,
+            and <span className="mono">NEXUS_PASSWORD</span> environment variables to upload.
+          </div>
+        </calcite-notice>
+      )}
+
+      {appsError && (
+        <calcite-notice open icon="exclamation-mark-triangle" kind="danger" scale="m">
+          <div slot="message">Could not load the app list: {appsError}</div>
+        </calcite-notice>
+      )}
+
+      <p className="quiet-note" style={{ marginTop: '12px' }}>
+        Drop installers you obtained by hand (licensed or blocked products) to file them in Nexus
+        under the same <span className="mono">software/&lt;app&gt;/&lt;file&gt;</span> structure the
+        automated fetcher uses. Accepted: {ACCEPT_ATTR}.
+      </p>
+
+      <div
+        className={`dropzone${dragActive ? ' dropzone--active' : ''}${nexusAvailable ? '' : ' dropzone--disabled'}`}
+        role="button"
+        tabIndex={nexusAvailable ? 0 : -1}
+        aria-disabled={!nexusAvailable}
+        onClick={openPicker}
+        onKeyDown={(e) => {
+          if ((e.key === 'Enter' || e.key === ' ') && nexusAvailable) {
+            e.preventDefault();
+            openPicker();
+          }
+        }}
+        onDrop={onDrop}
+        onDragOver={onDragOver}
+        onDragEnter={onDragEnter}
+        onDragLeave={onDragLeave}
+      >
+        <calcite-icon icon="upload-to" scale="l" />
+        <p className="dropzone__title">Drag files here or click to browse</p>
+        <p className="dropzone__hint">{ACCEPT_ATTR}</p>
+        <input
+          ref={inputRef}
+          type="file"
+          multiple
+          accept={ACCEPT_ATTR}
+          style={{ display: 'none' }}
+          onChange={onInputChange}
+          disabled={!nexusAvailable}
+        />
+      </div>
+
+      {summary && (
+        <calcite-notice
+          open
+          icon={summary.tone === 'success' ? 'check-circle' : 'exclamation-mark-triangle'}
+          kind={summary.tone}
+          scale="s"
+          style={{ marginTop: '14px' }}
+        >
+          <div slot="message">{summary.message}</div>
+        </calcite-notice>
+      )}
+
+      {items.length > 0 && (
+        <>
+          <div className="upload-bulkbar">
+            <div className="upload-bulkbar__actions">
+              <calcite-button
+                appearance="solid"
+                icon-start="upload-to"
+                scale="s"
+                loading={busy || undefined}
+                disabled={busy || pendingCount === 0 || !nexusAvailable || undefined}
+                onClick={uploadAll}
+              >
+                {busy ? `Uploading ${batch.current}/${batch.total}…` : `Upload all (${pendingCount})`}
+              </calcite-button>
+              <calcite-button
+                appearance="outline"
+                icon-start="trash"
+                scale="s"
+                disabled={busy || undefined}
+                onClick={clearAll}
+              >
+                Clear all
+              </calcite-button>
+            </div>
+            <label className="upload-overwrite">
+              <calcite-switch
+                ref={(el) => {
+                  if (!el) return;
+                  el.checked = overwrite;
+                }}
+                scale="s"
+                onCalciteSwitchChange={(e) => setOverwrite(e.target.checked)}
+              />
+              <span>Overwrite existing</span>
+            </label>
+          </div>
+
+          <div className="upload-list">
+            {items.map((item) => {
+              const visual = statusVisual(item);
+              const locked = item.status === 'uploading' || busy;
+              const done = item.status === 'uploaded' || item.status === 'exists';
+              return (
+                <div className="upload-row" key={item.id}>
+                  <div className="upload-row__file">
+                    <calcite-icon icon="file" scale="s" />
+                    <div>
+                      <div className="upload-row__name">{item.file.name}</div>
+                      <div className="upload-row__size">{formatBytes(item.file.size)}</div>
+                    </div>
+                  </div>
+
+                  <div className="upload-row__app">
+                    <AppSelect
+                      apps={apps}
+                      value={item.app}
+                      disabled={locked || done || !nexusAvailable}
+                      onChange={(app) => setItemApp(item.id, app)}
+                    />
+                  </div>
+
+                  <div className={`upload-row__status upload-row__status--${visual.tone}`}>
+                    {item.status === 'uploading' ? (
+                      <calcite-loader inline label="Uploading" />
+                    ) : (
+                      visual.icon && <calcite-icon icon={visual.icon} scale="s" />
+                    )}
+                    {item.url && done ? (
+                      <a href={item.url} target="_blank" rel="noreferrer">
+                        {visual.text}
+                      </a>
+                    ) : (
+                      <span title={item.error || visual.text}>{visual.text}</span>
+                    )}
+                  </div>
+
+                  <div className="upload-row__actions">
+                    <calcite-button
+                      appearance="outline"
+                      icon-start="upload-to"
+                      scale="s"
+                      loading={item.status === 'uploading' || undefined}
+                      disabled={locked || done || !item.app || !nexusAvailable || undefined}
+                      onClick={() => uploadOne(item)}
+                    >
+                      Upload
+                    </calcite-button>
+                    <calcite-button
+                      appearance="transparent"
+                      icon-start="x"
+                      scale="s"
+                      kind="neutral"
+                      disabled={item.status === 'uploading' || undefined}
+                      onClick={() => removeItem(item.id)}
+                      title="Remove from staging"
+                      aria-label="Remove from staging"
+                    />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </>
+      )}
+    </section>
+  );
+}

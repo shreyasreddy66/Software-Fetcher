@@ -29,3 +29,6 @@ gl-sast-report*.json
 gl-dependency-scanning-report*.json
 gl-*-report*.json
 *.sarif
+
+# Local acceptance-criteria / implementation planning docs (not source).
+docs/ac-*.md

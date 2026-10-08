@@ -1,22 +1,40 @@
 # Software Fetcher — single container that serves the React UI + JSON API and
-# runs the daily scheduler.
+# runs the daily scheduler (and the SPOCC audit).
 #
 #   docker compose up -d --build      # build + start
 #   docker compose logs -f            # watch the scheduler / fetches
 #   docker compose down               # stop (named volumes persist data)
 #
 # Open the dashboard at http://localhost:8787
+#
+# Values come from a local, UNTRACKED .env file in this directory (Docker
+# Compose auto-reads it for ${VAR} substitution). Copy .env.example to .env.
+#
+# BUILDING LOCALLY: the base image is pulled from Harbor, and the build installs
+# the private @Enterprise-GIS/spocc-check package, so a local build needs:
+#   - HARBOR_HOST set (and `docker login` to Harbor for the base image), and
+#   - NPM_TOKEN set (a GitLab token with read_package_registry scope).
+# BuildKit must be enabled for the secret:  DOCKER_BUILDKIT=1 docker compose build
+# In CI the shared pipeline builds/publishes the image instead (see
+# docs/CONTAINER-BUILD.md); most users just `docker compose pull`/run a prebuilt
+# image rather than building here.
 services:
   software-fetcher:
-    build: .
     image: software-fetcher
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        # Harbor host for the signed Node base image. In CI the pipeline passes
+        # $HARBOR_HOST; locally set HARBOR_HOST in your shell/.env.
+        REGISTRY_HOST: "${HARBOR_HOST:-}"
+      secrets:
+        # npm token for the private spocc-check package (BuildKit secret, never
+        # baked into a layer). Requires DOCKER_BUILDKIT=1.
+        - npm_token
     container_name: software-fetcher
     ports:
       - "8787:8787"
-    # Values below come from a local, UNTRACKED .env file in this directory
-    # (Docker Compose auto-reads it for ${VAR} substitution). Copy .env.example
-    # to .env and fill it in. Anything left unset falls back to empty, which
-    # keeps the feature off — so no secrets ever live in this committed file.
     environment:
       # --- Server ---
       HOST: 0.0.0.0
@@ -40,6 +58,14 @@ services:
       NEXUS_USERNAME: "${NEXUS_USERNAME:-}"
       NEXUS_PASSWORD: "${NEXUS_PASSWORD:-}"
 
+      # --- SPOCC audit ---
+      # Simulated mode (default) uses spocc-check's canned sample data — no token
+      # or network needed. For a LIVE audit against the real SPOCC API (only
+      # reachable from SBU / GitLab), set SPOCC_SIMULATED=false and provide a
+      # SPOCC_API_TOKEN (from https://spocc.nga.mil/ui/api-key).
+      SPOCC_SIMULATED: "${SPOCC_SIMULATED:-}"
+      SPOCC_API_TOKEN: "${SPOCC_API_TOKEN:-}"
+
       # --- Download dir override (default: the mounted downloads volume) ---
       DOWNLOAD_DIR: "${DOWNLOAD_DIR:-}"
     volumes:
@@ -53,3 +79,9 @@ volumes:
   sf-state:
   sf-downloads:
   sf-logs:
+
+# BuildKit secret source: the NPM_TOKEN environment variable (set it in your
+# shell or .env before `docker compose build`). Not used at runtime.
+secrets:
+  npm_token:
+    environment: NPM_TOKEN

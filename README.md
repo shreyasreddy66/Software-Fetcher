@@ -89,23 +89,143 @@ Downloaded installers are delivered to whatever is listed in the
 no edits. You can add a Nexus destination, more folders, or both — see
 [Destinations](#destinations).
 
-## Install
+## Local development from a clone
 
-Clone/copy the project anywhere, then:
+Follow these steps to run the whole app locally after cloning. A fresh clone
+does **not** include a `.npmrc` or any Nexus setup (both are intentionally
+gitignored), so there are a couple of one-time setup steps.
+
+### Prerequisites
+
+- **Node.js 20+** and npm
+- A **GitLab token** with the `read_package_registry` scope on the
+  `Enterprise-GIS` group — required to install the private
+  `@Enterprise-GIS/spocc-check` package used by the SPOCC audit
+- **Docker** — only if you want to test the optional Nexus delivery path
+
+### 1. Clone
 
 ```powershell
-cd path\to\CRON
+git clone git@gitlab.dso.xc.nga.mil:Enterprise-GIS/dev-ops/software-fetcher.git
+cd software-fetcher
+```
+
+### 2. Configure npm for the private package
+
+The repo ships a template but **not** a real `.npmrc` (it's gitignored so no
+token lands in git). Copy it and provide the token via an environment variable:
+
+```powershell
+Copy-Item .npmrc.example .npmrc
+setx NPM_TOKEN "<your-gitlab-token>"   # persistent; open a NEW terminal after
+# or, for the current shell only:  $env:NPM_TOKEN = "<your-gitlab-token>"
+```
+
+The token stays out of `.npmrc` — npm reads it from `NPM_TOKEN`. If `npm install`
+later fails with `SELF_SIGNED_CERT_IN_CHAIN` (the GitLab instance uses an
+internal CA), uncomment `strict-ssl=false` in your local `.npmrc` (documented in
+`.npmrc.example`), or trust the CA via `NODE_EXTRA_CA_CERTS`.
+
+### 3. Install
+
+```powershell
 npm install
 ```
 
-This installs both workspaces. If your npm blocks install scripts, approve the
-one the UI's bundler needs (once) so `npm run build:ui` / `npm run dev` work:
+Installs both workspaces plus the private `spocc-check` package. If your npm
+blocks install scripts, approve the UI bundler's (once):
 
 ```powershell
 npm approve-scripts esbuild
 ```
 
-No other path configuration is required to get started.
+> A `401`/`403` on `@Enterprise-GIS/spocc-check` means the token is missing or
+> lacks `read_package_registry` scope / group access.
+
+### 4. Run it (folder mode — simplest, no Nexus)
+
+```powershell
+npm run dev
+```
+
+Starts both the API (`127.0.0.1:8787`) and the React UI, together, via
+`concurrently`. Open **http://localhost:5173**. Trigger a fetch cycle with the
+**Run check now** button, or from a second terminal:
+
+```powershell
+npm run check
+```
+
+By default, installers are delivered to a local folder
+(`packages/fetcher/downloads/`), and the **SPOCC Audit** page runs in
+**simulated mode** — no SPOCC token or network needed (see
+[SPOCC Audit](#spocc-dependency-audit) / [docs/SPOCC-AUDIT.md](docs/SPOCC-AUDIT.md)).
+This is a complete, working app; Nexus is optional.
+
+### 5. (Optional) Add a local Nexus delivery location
+
+A fresh clone has no local Nexus. To test the Nexus upload path, retention/purge,
+and the UI's Nexus **Location** links, run one locally:
+
+```powershell
+# a) Start Nexus (first boot ~2-4 min)
+docker run -d --name nexus-fetcher-test -p 8081:8081 sonatype/nexus3:latest
+
+# b) Get the initial admin password
+docker exec nexus-fetcher-test cat /nexus-data/admin.password
+```
+
+Then in the Nexus UI (**http://localhost:8081**, log in as `admin`):
+
+- accept the Community Edition EULA and set a new admin password
+- create a **raw (hosted)** repository named **`software-installers`**
+- (optional) set its deployment policy to **Allow redeploy** so re-runs overwrite
+
+Enable the Nexus destination in `config/software.json` — set the `nexus`
+destination `"enabled": true` (and optionally the `folder` one to `false` for
+Nexus-only). **This is a local-only change — don't commit it**; the production
+default is folder-on / nexus-off.
+
+Set the credentials in your terminal, then run as usual:
+
+```powershell
+$env:NEXUS_URL = "http://localhost:8081"
+$env:NEXUS_USERNAME = "admin"
+$env:NEXUS_PASSWORD = "<your-nexus-password>"
+npm run dev            # + `npm run check` in a second terminal with the same env
+```
+
+> Use `http://localhost:8081` when running the app **directly** (npm). It is
+> `http://host.docker.internal:8081` only when the app itself runs inside a
+> container.
+
+**Where downloads land in Nexus** — the layout is `${prefix}/${app}/${version}/${file}`,
+so each installer uploads to:
+
+```
+http://localhost:8081/repository/software-installers/software/<app>/<version>/<file>
+```
+
+For example `software/aws-cli/2026-09-22/AWSCLIV2_2026-09-22.msi`. Browse it from
+the dashboard's **Auto-downloaded** page (the **Location** column links straight
+to the Nexus browse view), or in Nexus under **Browse → software-installers →
+software/<app>/<version>/**.
+
+### Environment variables (local)
+
+| Variable | When | Purpose |
+| --- | --- | --- |
+| `NPM_TOKEN` | always (install) | pull the private `@Enterprise-GIS/spocc-check` package |
+| `NEXUS_URL` / `NEXUS_USERNAME` / `NEXUS_PASSWORD` | only for the Nexus path | upload destination credentials |
+| `SPOCC_SIMULATED` | leave unset locally | defaults to the simulated audit (canned data) |
+| `SPOCC_API_TOKEN` | only for a **live** audit (SBU/GitLab) | authenticates to the real SPOCC API |
+
+### Clean up
+
+```powershell
+docker stop nexus-fetcher-test                      # if you started Nexus
+git checkout packages/fetcher/config/software.json  # revert the local destination toggle
+```
 
 ## Usage
 
@@ -176,9 +296,19 @@ React UI **and** the JSON API on one port (8787) **and** runs the daily
 scheduler in the same process. No separate frontend server or dev proxy is
 needed in production.
 
+> **Building the image?** The base image is pulled from **Harbor** and the build
+> installs the private `@Enterprise-GIS/spocc-check` package, so a build needs a
+> Harbor host + an npm token (and BuildKit). In CI this is fully automated by the
+> shared pipeline, which builds and publishes the image to Harbor. See
+> **[docs/CONTAINER-BUILD.md](docs/CONTAINER-BUILD.md)** for the full build/publish
+> setup, required CI/CD variables, and local-build commands.
+
 ### Quick start (compose)
 
 ```powershell
+# Local build needs HARBOR_HOST + NPM_TOKEN set and BuildKit enabled; most users
+# run a prebuilt image from Harbor instead (see docs/CONTAINER-BUILD.md).
+$env:DOCKER_BUILDKIT = "1"
 docker compose up -d --build     # build the image and start the container
 docker compose logs -f           # watch the scheduler run its fetch cycles
 ```
@@ -189,7 +319,13 @@ Then open the dashboard at **http://localhost:8787**. Stop with
 ### Or plain docker
 
 ```powershell
-docker build -t software-fetcher .
+# BuildKit + Harbor base image + npm token (read_package_registry scope).
+$env:DOCKER_BUILDKIT = "1"
+$env:NPM_TOKEN = "<your-gitlab-token>"
+docker build `
+  --build-arg REGISTRY_HOST=<harbor-host> `
+  --secret id=npm_token,env=NPM_TOKEN `
+  -t software-fetcher .
 docker run -d -p 8787:8787 `
   -v sf-state:/app/packages/fetcher/state `
   -v sf-downloads:/app/packages/fetcher/downloads `

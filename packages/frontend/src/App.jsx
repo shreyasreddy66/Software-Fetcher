@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { navigationItems, pageDetails } from './navigation.js';
+import UploadPage from './UploadPage.jsx';
 import {
   getPurgeStatus,
   getRunStatus,
@@ -356,6 +357,45 @@ function spoccBadge(status) {
   }
 }
 
+// Worst-case precedence for an app's rolled-up status across its versions:
+// a single disapproved version makes the whole app "disapproved", etc.
+const SPOCC_STATUS_PRIORITY = {
+  disapproved: 4,
+  'SPOCC request failed': 3,
+  'This version not found': 2,
+  'No known swid': 1,
+  approved: 0,
+};
+
+function rollupStatus(versions) {
+  let worst = versions[0]?.approvalStatus ?? 'unknown';
+  let worstScore = SPOCC_STATUS_PRIORITY[worst] ?? -1;
+  for (const v of versions) {
+    const score = SPOCC_STATUS_PRIORITY[v.approvalStatus] ?? -1;
+    if (score > worstScore) {
+      worstScore = score;
+      worst = v.approvalStatus;
+    }
+  }
+  return worst;
+}
+
+// Group flat per-version audit rows into one entry per app, preserving the
+// backend's newest-first version order.
+function groupSpoccByApp(rows) {
+  const groups = new Map();
+  for (const r of rows) {
+    const key = r.appId ?? r.depName ?? r.name;
+    if (!groups.has(key)) {
+      groups.set(key, { key, name: r.name, spoccName: r.spoccName, versions: [] });
+    }
+    groups.get(key).versions.push(r);
+  }
+  const list = Array.from(groups.values());
+  list.sort((a, b) => a.name.localeCompare(b.name));
+  return list;
+}
+
 function SpoccAudit({ rows, meta, audit, onRunAudit }) {
   const auditing = audit?.auditing;
   const lastRunAt = meta?.lastRunAt ?? null;
@@ -364,6 +404,16 @@ function SpoccAudit({ rows, meta, audit, onRunAudit }) {
 
   const approved = rows.filter((r) => r.approvalStatus === 'approved').length;
   const disapproved = rows.filter((r) => r.approvalStatus === 'disapproved').length;
+
+  const groups = useMemo(() => groupSpoccByApp(rows), [rows]);
+  const [expanded, setExpanded] = useState(() => new Set());
+  const toggle = (key) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   return (
     <section className="surface">
@@ -420,60 +470,107 @@ function SpoccAudit({ rows, meta, audit, onRunAudit }) {
 
       {rows.length ? (
         <div className="table-wrap">
-          <table className="data-table">
+          <table className="data-table spocc-grouped">
             <thead>
               <tr>
                 <th>Software</th>
-                <th>Version</th>
-                <th>SWID</th>
-                <th>Approval status</th>
-                <th>Approved versions</th>
+                <th>Versions</th>
+                <th>Status</th>
+                <th aria-label="Expand" />
               </tr>
             </thead>
             <tbody>
-              {rows.map((item) => {
-                const badge = spoccBadge(item.approvalStatus);
-                const disapproved = item.approvalStatus === 'disapproved';
+              {groups.map((group) => {
+                const isOpen = expanded.has(group.key);
+                const rolled = rollupStatus(group.versions);
+                const badge = spoccBadge(rolled);
+                const disapprovedCount = group.versions.filter(
+                  (v) => v.approvalStatus === 'disapproved',
+                ).length;
+                const hasConcern = rolled !== 'approved';
                 return (
-                  <tr key={item.id} className={disapproved ? 'row--warning' : undefined}>
-                    <td>
-                      <div className="repo-name">
-                        <RepoIcon icon="shield" />
-                        <div>
-                          <strong>{item.name}</strong>
-                          {item.spoccName && <small>SPOCC: {item.spoccName}</small>}
+                  <Fragment key={group.key}>
+                    <tr
+                      className={`spocc-parent${hasConcern ? ' row--warning' : ''}`}
+                      onClick={() => toggle(group.key)}
+                      aria-expanded={isOpen}
+                    >
+                      <td>
+                        <div className="repo-name">
+                          <calcite-icon
+                            icon={isOpen ? 'chevron-down' : 'chevron-right'}
+                            scale="s"
+                          />
+                          <RepoIcon icon="shield" />
+                          <div>
+                            <strong>{group.name}</strong>
+                            {group.spoccName && <small>SPOCC: {group.spoccName}</small>}
+                          </div>
                         </div>
-                      </div>
-                    </td>
-                    <td>
-                      <span className="mono">{item.version ?? '—'}</span>
-                    </td>
-                    <td>
-                      <span className="mono">{item.swid ?? '—'}</span>
-                    </td>
-                    <td>
-                      <StatusBadge
-                        state={badge.state}
-                        label={badge.label}
-                        title={disapproved && item.disapprovalReason ? item.disapprovalReason : badge.label}
-                      />
-                      {disapproved && item.disapprovalReason && (
-                        <div className="cell-detail">{item.disapprovalReason}</div>
-                      )}
-                    </td>
-                    <td>
-                      {item.approvedVersions?.length ? (
-                        <span className="cell-detail" title={item.approvedVersions.join(', ')}>
-                          {item.approvedVersions.slice(0, 5).join(', ')}
-                          {item.approvedVersions.length > 5
-                            ? ` +${item.approvedVersions.length - 5} more`
-                            : ''}
-                        </span>
-                      ) : (
-                        <span className="quiet-note">—</span>
-                      )}
-                    </td>
-                  </tr>
+                      </td>
+                      <td>
+                        <span className="mono">{group.versions.length}</span>
+                      </td>
+                      <td>
+                        <StatusBadge
+                          state={badge.state}
+                          label={
+                            disapprovedCount
+                              ? `${disapprovedCount} disapproved`
+                              : badge.label
+                          }
+                          title={badge.label}
+                        />
+                      </td>
+                      <td className="spocc-expand-hint">
+                        {isOpen ? 'Hide versions' : 'Show versions'}
+                      </td>
+                    </tr>
+                    {isOpen &&
+                      group.versions.map((item) => {
+                        const vbadge = spoccBadge(item.approvalStatus);
+                        const vdis = item.approvalStatus === 'disapproved';
+                        return (
+                          <tr key={item.id} className="spocc-version-row">
+                            <td className="spocc-version-cell">
+                              <span className="mono">{item.version ?? '—'}</span>
+                            </td>
+                            <td>
+                              <span className="mono spocc-swid">{item.swid ?? '—'}</span>
+                            </td>
+                            <td>
+                              <StatusBadge
+                                state={vbadge.state}
+                                label={vbadge.label}
+                                title={
+                                  vdis && item.disapprovalReason
+                                    ? item.disapprovalReason
+                                    : vbadge.label
+                                }
+                              />
+                              {vdis && item.disapprovalReason && (
+                                <div className="cell-detail">{item.disapprovalReason}</div>
+                              )}
+                            </td>
+                            <td>
+                              {item.approvedVersions?.length ? (
+                                <span
+                                  className="cell-detail"
+                                  title={item.approvedVersions.join(', ')}
+                                >
+                                  {item.approvedVersions.slice(0, 5).join(', ')}
+                                  {item.approvedVersions.length > 5
+                                    ? ` +${item.approvedVersions.length - 5} more`
+                                    : ''}
+                                </span>
+                              ) : (
+                                <span className="quiet-note">—</span>
+                              )}
+                            </td>
+                          </tr>
+                        );
+                      })}
+                  </Fragment>
                 );
               })}
             </tbody>
@@ -1418,6 +1515,7 @@ export default function App() {
                   onRunAudit={runAudit}
                 />
               )}
+              {page === 'upload' && <UploadPage model={model} />}
               {page === 'guide' && <HelpGuide setPage={setPage} />}
             </>
           )}
