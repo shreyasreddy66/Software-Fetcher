@@ -4,14 +4,14 @@
   "destinations": [
     {
       "type": "folder",
-      "enabled": true,
+      "enabled": false,
       "path": "",
       "envOverride": true
     },
     {
       "type": "nexus",
-      "enabled": false,
-      "repo": "software-installers",
+      "enabled": true,
+      "repo": "Enterprise_GIS_software",
       "prefix": "software",
       "layout": "${prefix}/${app}/${version}/${file}",
       "retention": {
