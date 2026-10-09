@@ -106,6 +106,12 @@
       "nexusApp": "aws-cli",
       "url": "https://awscli.amazonaws.com/AWSCLIV2.msi",
       "assetName": "AWSCLIV2.msi",
+      "versionSource": {
+        "source": "scrape",
+        "versionUrl": "https://raw.githubusercontent.com/aws/aws-cli/v2/CHANGELOG.rst",
+        "versionRegex": "^(\\d+\\.\\d+\\.\\d+)\\s*$",
+        "versionRegexFlags": "im"
+      },
       "swid": "7701",
       "_swidComment": "DEMO swid: maps to SPOCC's simulated Express data (approved+disapproved versions) so the audit shows real statuses locally. Replace with this app's real SPOCC swid before running against the live SPOCC API in SBU/GitLab."
     },
@@ -134,7 +140,12 @@
       "source": "direct",
       "nexusApp": "aws-cloudwatch-agent",
       "url": "https://amazoncloudwatch-agent.s3.amazonaws.com/windows/amd64/latest/amazon-cloudwatch-agent.msi",
-      "assetName": "amazon-cloudwatch-agent.msi"
+      "assetName": "amazon-cloudwatch-agent.msi",
+      "versionSource": {
+        "source": "github",
+        "repo": "aws/amazon-cloudwatch-agent",
+        "selectLatest": "max-semver"
+      }
     },
     {
       "id": "dotnet-desktop-8",
@@ -143,7 +154,12 @@
       "source": "direct",
       "nexusApp": "dot-net-8",
       "url": "https://aka.ms/dotnet/8.0/windowsdesktop-runtime-win-x64.exe",
-      "assetName": "windowsdesktop-runtime-8-win-x64.exe"
+      "assetName": "windowsdesktop-runtime-8-win-x64.exe",
+      "versionSource": {
+        "source": "json-feed",
+        "versionUrl": "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/8.0/releases.json",
+        "versionField": "latest-release"
+      }
     },
     {
       "id": "dotnet-desktop-10",
@@ -152,7 +168,12 @@
       "source": "direct",
       "nexusApp": "dot-net-10",
       "url": "https://aka.ms/dotnet/10.0/windowsdesktop-runtime-win-x64.exe",
-      "assetName": "windowsdesktop-runtime-10-win-x64.exe"
+      "assetName": "windowsdesktop-runtime-10-win-x64.exe",
+      "versionSource": {
+        "source": "json-feed",
+        "versionUrl": "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/10.0/releases.json",
+        "versionField": "latest-release"
+      }
     },
     {
       "id": "filezilla",
@@ -190,6 +211,15 @@
       "nexusApp": "google-chrome",
       "url": "https://dl.google.com/dl/chrome/install/googlechromestandaloneenterprise64.msi",
       "assetName": "googlechromestandaloneenterprise64.msi",
+      "versionSource": {
+        "source": "json-feed",
+        "versionUrl": "https://versionhistory.googleapis.com/v1/chrome/platforms/win64/channels/stable/versions",
+        "findLatest": {
+          "arrayPath": "versions",
+          "pick": "max-semver",
+          "versionField": "version"
+        }
+      },
       "swid": "17701",
       "_swidComment": "DEMO swid: maps to SPOCC's simulated cellranger data. Replace with Chrome's real SPOCC swid before running against the live SPOCC API."
     },
@@ -297,7 +327,16 @@
       "source": "direct",
       "nexusApp": "edge-webview2",
       "url": "https://go.microsoft.com/fwlink/p/?LinkId=2124703",
-      "assetName": "MicrosoftEdgeWebview2Setup.exe"
+      "assetName": "MicrosoftEdgeWebview2Setup.exe",
+      "versionSource": {
+        "source": "json-feed",
+        "versionUrl": "https://edgeupdates.microsoft.com/api/products",
+        "findLatest": {
+          "arrayPath": "0.Releases",
+          "pick": "max-semver",
+          "versionField": "ProductVersion"
+        }
+      }
     },
     {
       "id": "vcredist-x64",
@@ -325,6 +364,11 @@
       "nexusApp": "vscode",
       "url": "https://update.code.visualstudio.com/latest/win32-x64/stable",
       "assetName": "VSCodeSetup-x64.exe",
+      "versionSource": {
+        "source": "json-feed",
+        "versionUrl": "https://update.code.visualstudio.com/api/update/win32-x64/stable/latest",
+        "versionField": "productVersion"
+      },
       "swid": "27701",
       "_swidComment": "DEMO swid: maps to SPOCC's simulated RedisInsight data. Replace with VS Code's real SPOCC swid before running against the live SPOCC API."
     },
@@ -392,7 +436,12 @@
       "source": "direct",
       "nexusApp": "aws-ssm-agent",
       "url": "https://s3.amazonaws.com/ec2-downloads-windows/SSMAgent/latest/windows_amd64/AmazonSSMAgentSetup.exe",
-      "assetName": "AmazonSSMAgentSetup.exe"
+      "assetName": "AmazonSSMAgentSetup.exe",
+      "versionSource": {
+        "source": "github",
+        "repo": "aws/amazon-ssm-agent",
+        "selectLatest": "max-semver"
+      }
     },
     {
       "id": "winscp",

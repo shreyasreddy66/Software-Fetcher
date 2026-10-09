@@ -492,10 +492,12 @@ Details:
 - Multi-part extensions like `.tar.gz` are preserved; illegal filename
   characters are replaced with `-`.
 - Change the separator per entry with `"versionSeparator": "-"` (default `_`).
-- **Caveat for `direct` sources:** these have no real version string — their
-  tracked "version" is a date derived from the server's `Last-Modified` header,
-  so the appended value looks like `AmazonSSMAgentSetup_2026-09-08.exe`. It's
-  still unique per change, just not a semver.
+- **Caveat for `direct` sources:** a `direct` entry **with** a
+  [`versionSource`](#real-version-numbers--the-optional-versionsource-overlay)
+  gets a real semver in the filename (e.g. `AWSCLIV2_2.37.9.msi`). Only a
+  `direct` entry **without** a version feed falls back to the server's
+  `Last-Modified` date, so the appended value looks like
+  `vc_redist_2026-08-28.x64.exe` — still unique per change, just not a semver.
 - Previous files are not deleted — each version is kept alongside the others.
 
 ## Modes
@@ -699,6 +701,59 @@ download happens only when that fingerprint changes.
 - `url` — the stable download URL
 - `assetName` — filename to save as (defaults to the URL basename); the version
   is appended automatically (see [Versioned filenames](#versioned-filenames))
+
+#### Real version numbers — the optional `versionSource` overlay
+
+By default a `direct` entry has no real version, so its tracked "version" is the
+server's `Last-Modified` date (e.g. `2026-09-17`). A `direct` entry MAY add an
+optional **`versionSource`** block to resolve the real product version (e.g. AWS
+CLI `2.37.9`) from a separate feed, while still downloading from its fixed `url`.
+When present, the resolved version is used everywhere the version is shown or
+stored — dashboard, `--status`, email, the delivered filename (so you get
+`AWSCLIV2_2.37.9.msi` instead of `AWSCLIV2_2026-09-17.msi`), the Nexus path, and
+state.
+
+`versionSource` is an **additive overlay** that reuses an existing resolver type
+and that resolver's own option shape — no new fields or HTTP code:
+
+- `"source": "scrape"` — `versionUrl` + `versionRegex` (+ optional
+  `versionRegexFlags`, default `"i"`; use `"im"` for line-anchored `^...$`
+  patterns).
+- `"source": "github"` — `repo` + `selectLatest` (e.g. `"max-semver"`). Works
+  even for repos that tag releases but host the installer off GitHub (only the
+  version is read).
+- `"source": "json-feed"` — `versionUrl` + `versionField`, or `findLatest`
+  (`arrayPath` / `pick` / `versionField`) when the version lives in an array.
+
+```json
+{
+  "id": "aws-cli-v2", "name": "AWS CLI v2", "enabled": true, "source": "direct",
+  "url": "https://awscli.amazonaws.com/AWSCLIV2.msi", "assetName": "AWSCLIV2.msi",
+  "versionSource": {
+    "source": "scrape",
+    "versionUrl": "https://raw.githubusercontent.com/aws/aws-cli/v2/CHANGELOG.rst",
+    "versionRegex": "^(\\d+\\.\\d+\\.\\d+)\\s*$",
+    "versionRegexFlags": "im"
+  }
+}
+```
+
+Behaviour notes:
+
+- **Change detection stays fingerprint-driven.** The `ETag` / `Last-Modified` /
+  `Content-Length` fingerprint still decides when a new download happens — the
+  resolved version only *labels* the result. A download is triggered when the
+  fingerprint changes, regardless of what the version string says (and never
+  because the version string changed).
+- **Never-downgrade.** The resolved version goes through the same semver
+  never-downgrade guard (see [Notes](#notes)), so a stale feed returning an older
+  number (e.g. `2.37.8` after `2.37.9`) can't relabel a newer fetched version.
+- **Date fallback.** When no `versionSource` is set — or when the feed is
+  unreachable or returns nothing usable — the entry falls back to the
+  `Last-Modified` date and logs a warning; it never fails because of a bad feed.
+  The two VC++ Redistributables (`vcredist-x64` / `vcredist-x86`) intentionally
+  have **no** `versionSource` (no stable per-redist version feed exists), so they
+  keep the date fallback.
 
 ### `json-feed`
 

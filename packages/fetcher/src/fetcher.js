@@ -331,6 +331,25 @@ async function processEntry(entry, config, currentState, report) {
 
   const useFingerprint = latest.versionStrategy === "content-hash";
 
+  // Never-downgrade guard for a real version resolved via `versionSource` on a
+  // direct (content-hash) entry. The download decision stays purely fingerprint-
+  // driven (see `isNew` below); this only clamps the version STRING used for
+  // display/state/filename/Nexus so a stale feed can't relabel a newer fetched
+  // version with an older number (e.g. 2.37.9 -> 2.37.8). Non-realVersion direct
+  // entries (date fallback) and versioned sources are untouched here.
+  if (
+    useFingerprint &&
+    latest.realVersion &&
+    previousVersion &&
+    compareSemver(latest.version, previousVersion) < 0
+  ) {
+    logger.info(
+      `${entry.name}: resolved ${latest.version} is older than fetched ${previousVersion}; ` +
+        `keeping the newer version label (no downgrade). Change detection is unaffected.`
+    );
+    latest.version = previousVersion;
+  }
+
   logger.info(
     `${entry.name}: latest = ${latest.version}` +
       (useFingerprint ? " (change-tracked)" : "") +

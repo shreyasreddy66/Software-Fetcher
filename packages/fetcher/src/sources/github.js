@@ -121,6 +121,23 @@ async function resolveLatest(entry) {
     throw new Error(`Could not determine version for ${entry.repo}.`);
   }
 
+  // Version-only resolution: the caller just needs the version string, not a
+  // downloadable asset (e.g. a `direct` entry using this repo as a
+  // `versionSource` to label its own fixed download URL, or a repo like
+  // aws/amazon-ssm-agent that tags releases but ships binaries off-GitHub).
+  // Mirrors the scrape/json-feed resolvers' version-only return shape. This
+  // branch is never taken by normal download entries (they don't set the flag),
+  // so their asset requirement is unchanged.
+  if (entry.versionOnly) {
+    return {
+      version,
+      assetName: null,
+      downloadUrl: null,
+      publishedAt: release.published_at,
+      releaseUrl: release.html_url,
+    };
+  }
+
   const assets = Array.isArray(release.assets) ? release.assets : [];
   if (assets.length === 0) {
     throw new Error(`Release ${version} for ${entry.repo} has no downloadable assets.`);
