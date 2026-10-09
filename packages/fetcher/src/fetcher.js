@@ -34,6 +34,23 @@ const SOURCES = {
 const PROJECT_ROOT = path.join(__dirname, "..");
 
 /**
+ * True only for a REAL, comparable semver label; false for a date-shaped
+ * fallback label ("YYYY-MM-DD"), the literal "latest", empty/null, or anything
+ * whose leading segment isn't numeric. Used to gate the never-downgrade clamp
+ * below: a real version replacing a stored DATE is an upgrade/transition, not a
+ * downgrade, so the clamp must only compare semver-vs-semver. This mirrors the
+ * `latest.realVersion` signal from direct.js for the PREVIOUS stored label.
+ */
+function isComparableSemver(label) {
+  if (!label) return false;
+  const s = String(label).trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return false; // Last-Modified date fallback
+  if (s === "latest") return false; // no-version fallback
+  const first = parseInt(s.replace(/^v/i, "").split(/[.+-]/)[0], 10);
+  return Number.isFinite(first);
+}
+
+/**
  * Resolve a configured download directory into an absolute, portable path.
  *
  * Supported forms (so the tool works on any machine with no edits):
@@ -341,6 +358,7 @@ async function processEntry(entry, config, currentState, report) {
     useFingerprint &&
     latest.realVersion &&
     previousVersion &&
+    isComparableSemver(previousVersion) &&
     compareSemver(latest.version, previousVersion) < 0
   ) {
     logger.info(
@@ -394,6 +412,25 @@ async function processEntry(entry, config, currentState, report) {
   if (!isNew) {
     logger.info(`${entry.name} is already up to date (${previousVersion || latest.version}). No download needed.`);
     report.upToDate.push({ name: entry.name, version: previousVersion || latest.version });
+
+    // Refresh the DISPLAYED/persisted version even on a no-change cycle for
+    // `versionSource` direct entries whose stored label is a stale DATE (e.g. a
+    // real semver now resolves but the fingerprint is unchanged, so we don't
+    // re-download). `latestVersion` was already written above with the (now
+    // un-clamped) real version; here we flip the stored `fetchedVersion` and
+    // keep the delivered filename label consistent. This touches NEITHER the
+    // fingerprint NOR `isNew` — change detection stays fingerprint-driven.
+    if (latest.realVersion && previous && previous.fetchedVersion !== latest.version) {
+      state.update(currentState, entry.id, {
+        fetchedVersion: latest.version,
+        assetName: template.appendVersion(
+          previous.assetName || latest.assetName,
+          latest.version,
+          entry.versionSeparator || "_"
+        ),
+      });
+    }
+
     state.save(currentState);
     return;
   }
