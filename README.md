@@ -699,6 +699,72 @@ Retention only touches the configured Nexus `repo`/`prefix`, uses the same
 `NEXUS_*` credentials as uploads, and reports how many it scanned, deleted, and
 kept. Folder destinations are unaffected — they keep every version by design.
 
+#### How to use the purge feature (step by step)
+
+Retention is **destructive and off by default**. The recommended path is to
+preview first, then enable, then (optionally) schedule it.
+
+**1. Make sure Nexus is configured.** Purge acts only on the Nexus destination,
+so you need `NEXUS_URL`, `NEXUS_USERNAME`, and `NEXUS_PASSWORD` set and the
+`nexus` destination present in `config/software.json`. (Folder destinations are
+never purged.)
+
+**2. Set your policy.** On the `nexus` destination's `retention` block, choose
+how long to keep old versions and how many newest to always keep:
+
+```json
+"retention": { "enabled": false, "purgeAfter": "3 months", "keepMinimum": 1, "dryRun": false }
+```
+
+Leave `enabled: false` for now — step 3 can still preview without it. (If you
+omit `purgeAfter`, the default is `"3 months"`.)
+
+**3. Preview what would be deleted (safe — deletes nothing):**
+
+```powershell
+npm run purge:dry
+```
+
+This runs the policy on demand and logs every version it *would* delete, per
+app, plus a summary of scanned / would-delete / kept counts. On-demand runs work
+even while `enabled` is `false` — the command itself is the opt-in. Read the
+output and confirm it's only removing versions you expect to lose.
+
+**4. Tune per package (optional).** If the preview shows an app you want to keep
+longer or prune harder, add a `retention` block to that software entry — it
+overrides the destination default for that app only:
+
+```json
+{ "id": "firefox", "retention": { "purgeAfter": "2 weeks", "keepMinimum": 2 } }
+{ "id": "citrix-vad-7-ltsr", "retention": { "purgeAfter": "18 months", "keepMinimum": 4 } }
+{ "id": "some-pinned-tool", "retention": { "enabled": false } }
+```
+
+Re-run `npm run purge:dry` and check the per-app summary — it marks each app as
+**DEFAULT** or **OVERRIDE** so you can confirm the right rule applied.
+
+**5. Purge for real** once the dry run looks correct:
+
+```powershell
+npm run purge
+```
+
+**6. Make it automatic (optional).** Two ways, pick one:
+
+- **Enable in-cycle:** set `retention.enabled: true` on the nexus destination.
+  Retention then runs at the end of every fetch cycle (`npm run check` / the
+  daily task).
+- **Run on its own schedule:** in daemon/container mode, set a top-level
+  `purgeSchedule` (or the `PURGE_SCHEDULE` env var); the purge runs as its own
+  cron job, separate from the fetch (default `"0 3 * * *"`, 03:00 daily). On
+  Windows Task Scheduler hosts, register `npm run purge` as a second scheduled
+  task instead.
+
+> **Safety recap:** the newest `keepMinimum` versions of each app are always
+> kept regardless of age, so the current installer is never purged for age
+> alone. Start with `npm run purge:dry`, and set `keepMinimum: 3` (or higher) if
+> you want a few recent versions kept for rollback.
+
 ## Source types
 
 Each software entry declares a `source`. Adding new software is usually just a

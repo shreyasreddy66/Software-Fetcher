@@ -17,12 +17,12 @@
       "layout": "${prefix}/${app}/${version}/${file}",
       "retention": {
         "enabled": false,
-        "purgeAfter": "1 month",
+        "purgeAfter": "3 months",
         "keepMinimum": 1,
         "dryRun": false
       },
       "_comment": "Set enabled=true and provide NEXUS_URL, NEXUS_USERNAME, NEXUS_PASSWORD env vars. Uploads to {NEXUS_URL}/repository/{repo}/software/{app}/{version}/{file}. The {app} folder is an entry's nexusApp (falling back to its id).",
-      "_retentionComment": "retention (optional, destructive — off by default): after each run, delete superseded versions of each app from Nexus. keepMinimum newest versions per app are always kept (so the current installer is never purged); among the rest, any older than purgeAfter are deleted. purgeAfter accepts '1 month', '30 days', '6 weeks', '90d', etc. Set dryRun=true to log what would be deleted without deleting. Run on demand with `npm run purge` (add --dry-run)."
+      "_retentionComment": "retention (optional, destructive — off by default): after each run, delete superseded versions of each app from Nexus. keepMinimum newest versions per app are always kept (so the current installer is never purged); among the rest, any older than purgeAfter are deleted. purgeAfter defaults to '3 months' when omitted and accepts '1 month', '30 days', '6 weeks', '90d', etc. Set dryRun=true to log what would be deleted without deleting. Run on demand with `npm run purge` (add --dry-run)."
     }
   ],
 
