@@ -635,8 +635,20 @@ async function runCycle() {
  * Run only the Nexus retention/cleanup pass (no fetching). Used by `--purge`.
  * Pass { dryRun: true } to force a dry run regardless of the config value.
  */
+// The summary of the most recent retention pass (from any trigger: the
+// scheduled purge job, --purge, or the UI). The dashboard reads this via
+// getLastPurge() so a daemon-scheduled run is reflected in the status payload,
+// not just purges that went through the server's own HTTP handler (AC §5).
+let lastPurgeSummary = null;
+
+/** The last retention pass summary, or null if none has run this process. */
+function getLastPurge() {
+  return lastPurgeSummary;
+}
+
 async function purgeOnce(opts = {}) {
   logger.info("=== Nexus retention pass started ===");
+  const startedAt = new Date().toISOString();
   const config = loadConfig();
 
   if (opts.dryRun) {
@@ -656,6 +668,25 @@ async function purgeOnce(opts = {}) {
         "Add a retention block under the nexus destination in config/software.json."
     );
   }
+  // Record a compact summary of this pass (incl. the per-app rules) so the
+  // dashboard can show the last scheduled run.
+  lastPurgeSummary = {
+    startedAt,
+    finishedAt: new Date().toISOString(),
+    ok: results.every((r) => r.ok !== false),
+    noop: results.length === 0,
+    destinations: results.map((r) => ({
+      repo: r.repo || null,
+      ok: r.ok !== false,
+      dryRun: !!r.dryRun,
+      scanned: r.scanned || 0,
+      deleted: r.deleted || 0,
+      keptRecent: r.keptRecent || 0,
+      tooNew: r.tooNew || 0,
+      errors: Array.isArray(r.errors) ? r.errors.length : r.ok === false ? 1 : 0,
+      rules: Array.isArray(r.rules) ? r.rules : [],
+    })),
+  };
   logger.info("=== Nexus retention pass finished ===");
   return results;
 }
@@ -729,4 +760,4 @@ function printStatus() {
   console.log("");
 }
 
-module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning };
+module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning, getLastPurge };

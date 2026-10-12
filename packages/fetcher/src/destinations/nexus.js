@@ -202,40 +202,120 @@ function versionOf(component, prefix) {
   return segs.length >= 2 ? segs[1] : null;
 }
 
+// Built-in retention defaults, applied when neither a per-entry override nor
+// the destination's own `retention` block supplies a value (AC §2/§3).
+const DEFAULT_PURGE_AFTER = "3 months";
+const DEFAULT_KEEP_MINIMUM = 1;
+
 /**
- * Apply the retention policy to the Nexus repo: keep the newest `keepMinimum`
- * versions of each app, and delete the rest that are older than `purgeAfter`.
+ * Build the per-app retention override lookup from the config's software list.
+ *
+ * The Nexus app folder a component lives under is chosen at upload time as
+ * `entry.nexusApp || entry.id` (see `processEntry` in fetcher.js and
+ * `buildObjectPath` above), and `appGroupOf()` recovers that same first path
+ * segment. So the reverse lookup key for each entry is `entry.nexusApp` falling
+ * back to `entry.id` — exactly the mapping the AC requires.
+ *
+ * @param {Array<object>} softwareList  config.software (or [])
+ * @returns {Map<string, object>} appKey -> the entry's `retention` block
+ */
+function buildRetentionOverrides(softwareList) {
+  const map = new Map();
+  for (const entry of Array.isArray(softwareList) ? softwareList : []) {
+    if (!entry || !entry.id) continue;
+    if (!entry.retention || typeof entry.retention !== "object") continue;
+    const key = entry.nexusApp || entry.id;
+    map.set(key, entry.retention);
+  }
+  return map;
+}
+
+/**
+ * Resolve the effective retention rule for one app group, most specific wins:
+ *   entry.retention.<field>  →  dest.retention.<field>  →  built-in default
+ * (built-in: purgeAfter "3 months", keepMinimum 1). An entry override with
+ * `enabled: false` excludes that app from purging entirely.
+ *
+ * @param {string} appKey    the app folder key (from appGroupOf)
+ * @param {object} dest      the nexus destination config
+ * @param {Map|null} overrides  app-key -> entry.retention (from buildRetentionOverrides)
+ * @returns {{purgeAfter, keepMinimum, enabled, dryRun, source}}
+ *   `source` is "override" when the entry supplied the winning purgeAfter,
+ *   else "destination" when the destination did, else "default".
+ */
+function resolveAppRetention(appKey, dest, overrides) {
+  const destRetention = (dest && dest.retention) || {};
+  const entryRetention =
+    overrides && overrides.get ? overrides.get(appKey) || {} : {};
+
+  // enabled:false on the entry override excludes this app entirely.
+  const enabled = entryRetention.enabled !== false;
+
+  // purgeAfter: entry → destination → built-in default. Track where it came
+  // from so the summary can show DEFAULT vs OVERRIDE per app.
+  let purgeAfter;
+  let source;
+  if (entryRetention.purgeAfter != null && entryRetention.purgeAfter !== "") {
+    purgeAfter = entryRetention.purgeAfter;
+    source = "override";
+  } else if (destRetention.purgeAfter != null && destRetention.purgeAfter !== "") {
+    purgeAfter = destRetention.purgeAfter;
+    source = "destination";
+  } else {
+    purgeAfter = DEFAULT_PURGE_AFTER;
+    source = "default";
+  }
+
+  // keepMinimum: entry → destination → built-in default (1). A per-app override
+  // of keepMinimum alone also marks the app as OVERRIDE for observability.
+  let keepMinimum;
+  if (Number.isInteger(entryRetention.keepMinimum)) {
+    keepMinimum = Math.max(0, entryRetention.keepMinimum);
+    if (source !== "override") source = "override";
+  } else if (Number.isInteger(destRetention.keepMinimum)) {
+    keepMinimum = Math.max(0, destRetention.keepMinimum);
+  } else {
+    keepMinimum = DEFAULT_KEEP_MINIMUM;
+  }
+
+  // dryRun: a per-entry dryRun override wins, else the destination's value.
+  const dryRun =
+    entryRetention.dryRun === true ||
+    (entryRetention.dryRun == null && destRetention.dryRun === true);
+
+  return { purgeAfter, keepMinimum, enabled, dryRun, source };
+}
+
+/**
+ * Apply the retention policy to the Nexus repo: for each app, keep the newest
+ * `keepMinimum` versions and delete the rest that are older than `purgeAfter`.
  * The current (newest) version of an app is therefore NEVER purged for age
  * alone — only genuinely superseded, aged-out versions are removed.
  *
- * @param {object} dest  the nexus destination config (with a `retention` block)
- * @returns {Promise<{scanned, deleted, keptRecent, tooNew, dryRun, deletedItems, errors}>}
+ * The effective policy is resolved PER APP (AC §3): a software entry's own
+ * `retention` block overrides the destination default for that app only, with
+ * the destination default and then a built-in default (3 months / keep 1)
+ * filling any gaps. An entry override with `enabled: false` skips that app.
+ *
+ * @param {object} dest       the nexus destination config (with a `retention` block)
+ * @param {Map|null} overrides  app-key -> entry.retention (from buildRetentionOverrides)
+ * @returns {Promise<{scanned, deleted, keptRecent, tooNew, dryRun, deletedItems, errors, rules}>}
  */
-async function purgeOldVersions(dest) {
+async function purgeOldVersions(dest, overrides = null) {
   const logger = require("../logger");
   const { parseDuration } = require("../template");
   const { compareSemver } = require("../sources/json-feed");
 
-  const retention = dest.retention || {};
   const baseUrl = resolveBaseUrl(dest);
   if (!baseUrl) throw new Error("Nexus retention: no base URL (set NEXUS_URL or dest.baseUrl).");
   if (!dest.repo) throw new Error('Nexus retention: "repo" is required.');
-
-  const ageMs = parseDuration(retention.purgeAfter);
-  if (ageMs == null) {
-    throw new Error(
-      `Nexus retention: could not parse purgeAfter "${retention.purgeAfter}" (try "1 month", "30 days", "6 weeks").`
-    );
-  }
-  const keepMinimum = Number.isInteger(retention.keepMinimum) ? Math.max(0, retention.keepMinimum) : 1;
-  const dryRun = retention.dryRun === true;
-  const cutoff = Date.now() - ageMs;
 
   const username = process.env.NEXUS_USERNAME || "";
   const password = process.env.NEXUS_PASSWORD || "";
   const auth = username ? `${username}:${password}` : null;
 
-  const components = await listComponents(baseUrl, dest.repo, auth);
+  // Call via module.exports so tests/probes can stub the network listing.
+  const components = await module.exports.listComponents(baseUrl, dest.repo, auth);
 
   // Group by app, then within each app sort newest-first.
   const groups = new Map();
@@ -245,17 +325,65 @@ async function purgeOldVersions(dest) {
     groups.get(key).push(c);
   }
 
+  // dryRun is reported at the destination level too; a run is "dry" if the
+  // destination default is dry (per-app dryRun overrides still apply below).
+  const destDryRun = !!(dest.retention && dest.retention.dryRun === true);
+
   const result = {
     scanned: components.length,
     deleted: 0,
     keptRecent: 0,
     tooNew: 0,
-    dryRun,
+    dryRun: destDryRun,
     deletedItems: [],
     errors: [],
+    rules: [], // per-app: { app, source, purgeAfter, keepMinimum, enabled, dryRun }
   };
 
   for (const [app, list] of groups) {
+    // Resolve the effective rule for THIS app (entry override → destination →
+    // built-in default). The 3-month default is applied here, not by mutating
+    // the destination config.
+    const rule = resolveAppRetention(app, dest, overrides);
+    const ageMs = parseDuration(rule.purgeAfter);
+    if (ageMs == null) {
+      const msg = `${app}: could not parse purgeAfter "${rule.purgeAfter}" (try "1 month", "30 days", "6 weeks").`;
+      result.errors.push(msg);
+      logger.error(`[nexus retention] ${msg}`);
+      result.rules.push({
+        app,
+        source: rule.source,
+        purgeAfter: rule.purgeAfter,
+        keepMinimum: rule.keepMinimum,
+        enabled: rule.enabled,
+        dryRun: rule.dryRun,
+      });
+      continue;
+    }
+    const cutoff = Date.now() - ageMs;
+    const keepMinimum = rule.keepMinimum;
+    const dryRun = rule.dryRun;
+
+    result.rules.push({
+      app,
+      source: rule.source,
+      purgeAfter: rule.purgeAfter,
+      keepMinimum,
+      enabled: rule.enabled,
+      dryRun,
+    });
+
+    // An entry override with enabled:false excludes this app from purging
+    // entirely — never delete any of its versions.
+    if (!rule.enabled) {
+      logger.info(
+        `[nexus retention] ${app}: excluded by per-package rule (retention.enabled=false); ` +
+          `${list.length} version(s) kept.`
+      );
+      result.keptRecent += list.length;
+      continue;
+    }
+
     // Order newest-first. Prefer the semantic version in the path (so the true
     // latest is kept even if an older version was re-uploaded more recently);
     // fall back to the upload timestamp when a version can't be parsed.
@@ -303,11 +431,21 @@ async function purgeOldVersions(dest) {
   }
 
   logger.info(
-    `[nexus retention] ${dryRun ? "(dry-run) " : ""}scanned ${result.scanned}, ` +
-      `${dryRun ? "would delete" : "deleted"} ${result.deleted}, ` +
+    `[nexus retention] ${destDryRun ? "(dry-run) " : ""}scanned ${result.scanned}, ` +
+      `${destDryRun ? "would delete" : "deleted"} ${result.deleted}, ` +
       `kept ${result.keptRecent} recent + ${result.tooNew} within window, ` +
       `${result.errors.length} error(s).`
   );
+  // Per-app rule summary so an operator can see whether each app used the
+  // DEFAULT (destination/built-in) or a per-package OVERRIDE, and why.
+  for (const r of result.rules) {
+    const tag = r.source === "override" ? "OVERRIDE" : "DEFAULT";
+    logger.info(
+      `[nexus retention] ${r.app}: ${tag} — purgeAfter=${r.purgeAfter}, ` +
+        `keepMinimum=${r.keepMinimum}, enabled=${r.enabled}` +
+        (r.dryRun ? " (dry-run)" : "")
+    );
+  }
 
   return result;
 }
@@ -351,6 +489,8 @@ module.exports = {
   resolveBaseUrl,
   putFile,
   purgeOldVersions,
+  buildRetentionOverrides,
+  resolveAppRetention,
   appGroupOf,
   versionOf,
   componentTimeMs,

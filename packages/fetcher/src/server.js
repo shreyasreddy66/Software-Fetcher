@@ -103,11 +103,18 @@ function buildModel() {
         available: true,
         enabled: !!(nexusDest.retention && nexusDest.retention.enabled),
         repo: nexusDest.repo || null,
-        purgeAfter: (nexusDest.retention && nexusDest.retention.purgeAfter) || null,
+        purgeAfter:
+          (nexusDest.retention && nexusDest.retention.purgeAfter) || "3 months",
         keepMinimum:
           nexusDest.retention && Number.isInteger(nexusDest.retention.keepMinimum)
             ? nexusDest.retention.keepMinimum
             : 1,
+        // The independent retention schedule (env → config → default) and the
+        // last retention pass this process ran (scheduled, CLI, or UI). Lets the
+        // dashboard reflect the last scheduled cleanup incl. per-package rules.
+        purgeSchedule:
+          process.env.PURGE_SCHEDULE || config.purgeSchedule || "0 3 * * *",
+        lastRun: fetcher.getLastPurge ? fetcher.getLastPurge() : null,
       }
     : { available: false };
 

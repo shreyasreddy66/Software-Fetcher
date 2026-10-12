@@ -71,6 +71,9 @@ function describe(config) {
  */
 async function purgeRetention(config, { force = false } = {}) {
   const results = [];
+  // Build the per-package override lookup once (app folder key -> entry
+  // retention block) so purgeOldVersions can resolve each app's effective rule.
+  const overrides = nexus.buildRetentionOverrides(config.software || []);
   for (const dest of getDestinations(config)) {
     if (dest.enabled === false) continue;
     if (dest.type !== "nexus") continue;
@@ -81,7 +84,7 @@ async function purgeRetention(config, { force = false } = {}) {
     if (!force && dest.retention.enabled !== true) continue;
 
     try {
-      const summary = await nexus.purgeOldVersions(dest);
+      const summary = await nexus.purgeOldVersions(dest, overrides);
       results.push({ repo: dest.repo, ok: true, ...summary });
     } catch (err) {
       logger.error(`Nexus retention on "${dest.repo}" failed: ${err.message}`);

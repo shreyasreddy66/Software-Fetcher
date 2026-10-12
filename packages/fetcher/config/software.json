@@ -1,5 +1,6 @@
 {
   "schedule": "0 9 * * *",
+  "purgeSchedule": "0 3 * * *",
 
   "destinations": [
     {
@@ -41,6 +42,7 @@
       "name": "Adobe Acrobat Pro",
       "enabled": false,
       "source": "manual",
+      "retention": { "enabled": false },
       "infoUrl": "https://helpx.adobe.com/acrobat/kb/acrobat-downloads.html",
       "note": "Licensed product. No public standalone installer; deploy via Adobe Admin Console / Creative Cloud packager. Version detection only. Credentials: sign in to the Adobe Admin Console (adminconsole.adobe.com) with your organization's Adobe ID / VIP or ETLA account — request access from your Adobe license administrator.",
       "versionCheck": {
@@ -95,6 +97,7 @@
       "name": "Citrix Virtual Apps and Desktops 7 LTSR",
       "enabled": false,
       "source": "manual",
+      "retention": { "purgeAfter": "18 months", "keepMinimum": 4 },
       "infoUrl": "https://www.citrix.com/downloads/citrix-virtual-apps-and-desktops/",
       "note": "Licensed. Downloads require a Citrix account (login-gated), so neither auto-download nor version detection is possible without credentials. LTSR ships as Cumulative Updates (e.g. 2203 LTSR CU7). Credentials: sign in at citrix.com/login with the Citrix account tied to your organization's active license/Customer Success Services (CSS) entitlement — request an account or entitlement from your Citrix account/reseller admin (Citrix Cloud org admin can grant access)."
     },
@@ -315,6 +318,7 @@
       "enabled": true,
       "source": "json-feed",
       "nexusApp": "firefox",
+      "retention": { "purgeAfter": "2 weeks", "keepMinimum": 2 },
       "versionUrl": "https://product-details.mozilla.org/1.0/firefox_versions.json",
       "versionField": "LATEST_FIREFOX_VERSION",
       "downloadUrl": "https://download.mozilla.org/?product=firefox-${version}-ssl&os=win64&lang=en-US",

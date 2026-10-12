@@ -634,6 +634,10 @@ block on the `nexus` destination cleans them up:
 | `keepMinimum` | Always keep this many newest versions per app, regardless of age (default `1`). |
 | `dryRun`      | When `true`, log what *would* be deleted without deleting anything.     |
 
+> **3-month default:** if a `retention` block is enabled but `purgeAfter` is
+> omitted or empty, the effective threshold is **`"3 months"`**. An explicit
+> `purgeAfter` always wins; `keepMinimum` still defaults to `1`.
+
 **How it decides what to delete** (the safe part): for each app it sorts that
 app's versions newest-first (by semantic version, falling back to upload time),
 always keeps the newest `keepMinimum`, and then deletes only the remaining
@@ -641,10 +645,49 @@ versions that are older than `purgeAfter`. So the **current installer is never
 purged for age alone** — only genuinely superseded, aged-out versions go. Set
 `keepMinimum: 3` to keep a few recent versions for rollback.
 
+**Per-package override rules.** Any software entry MAY carry its own
+`retention` block that supersedes the destination default **for that app only**
+— so a twice-a-year package can be kept longer while a daily-release package is
+pruned harder:
+
+```json
+"software": [
+  { "id": "firefox", "nexusApp": "firefox",
+    "retention": { "purgeAfter": "2 weeks", "keepMinimum": 2 } },
+  { "id": "citrix-vad-7-ltsr",
+    "retention": { "purgeAfter": "18 months", "keepMinimum": 4 } },
+  { "id": "some-pinned-tool", "retention": { "enabled": false } }
+]
+```
+
+- `purgeAfter` / `keepMinimum` — per-app age threshold / minimum kept.
+- `retention.enabled: false` — **exclude this app from purging entirely** (its
+  versions are never deleted).
+- **Resolution order, most specific wins:** `entry.retention.<field>` →
+  destination `retention.<field>` → built-in default (`purgeAfter` = 3 months,
+  `keepMinimum` = 1). Each field resolves independently. The entry is matched to
+  its Nexus app folder by `nexusApp` (falling back to `id`).
+- The per-app summary logged by a purge indicates, per app, whether the
+  **DEFAULT** (destination/built-in) or a per-package **OVERRIDE** applied.
+
 **When it runs:**
 
 - Automatically at the end of every fetch cycle (`npm run check` / the daily
   task) when `retention.enabled` is `true`.
+- On its **own independent schedule** in daemon / container mode: a second
+  `node-cron` job dedicated to retention, separate from the daily fetch. Its
+  schedule comes from `PURGE_SCHEDULE` (env) → top-level `purgeSchedule` (config)
+  → default **`"0 3 * * *"`** (03:00 daily, offset from the 09:00 fetch). It only
+  ever purges — it never fetches or downloads. An **invalid** purge schedule is
+  logged and the purge job is **skipped without taking down the fetch scheduler**
+  or exiting the process.
+
+  ```json
+  { "schedule": "0 9 * * *", "purgeSchedule": "0 3 * * *" }
+  ```
+
+  On hosts that use Windows Task Scheduler instead of the daemon, register
+  `npm run purge` as a separate scheduled task to get the same cadence.
 - On demand, without fetching:
 
   ```powershell

@@ -75,6 +75,29 @@ async function startScheduler(runInitialCycle = true) {
     }
   });
 
+  // Second, INDEPENDENT cron job dedicated to Nexus retention cleanup. It runs
+  // on its own cadence (env PURGE_SCHEDULE → config.purgeSchedule → 03:00 daily)
+  // and only ever purges — it never fetches or downloads. An invalid purge
+  // schedule is logged and SKIPPED without killing the fetch scheduler above or
+  // exiting the process (unlike the fatal fetch-schedule path).
+  const purgeSchedule =
+    process.env.PURGE_SCHEDULE || config.purgeSchedule || "0 3 * * *";
+  if (cron.validate(purgeSchedule)) {
+    cron.schedule(purgeSchedule, async () => {
+      try {
+        await fetcher.purgeOnce();
+      } catch (err) {
+        logger.error(`Scheduled purge failed: ${err.message}`);
+      }
+    });
+    logger.info(`Retention cleanup scheduled independently: "${purgeSchedule}".`);
+  } else {
+    logger.error(
+      `Invalid purge schedule "${purgeSchedule}". Skipping the retention ` +
+        "cleanup job; the fetch scheduler is unaffected."
+    );
+  }
+
   logger.info("Scheduler active. Process will keep running. Press Ctrl+C to stop.");
 }
 
