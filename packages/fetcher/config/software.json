@@ -35,6 +35,7 @@
       "versionUrl": "https://www.7-zip.org/download.html",
       "versionRegex": "Download 7-Zip ([0-9.]+)",
       "downloadUrl": "https://www.7-zip.org/a/7z${versionDigits}-x64.exe",
+      "swid": "3688",
       "note": "Detect-only."
     },
     {
@@ -42,6 +43,7 @@
       "name": "Adobe Acrobat Pro",
       "enabled": false,
       "source": "manual",
+      "swid": "17123",
       "retention": { "enabled": false },
       "infoUrl": "https://helpx.adobe.com/acrobat/kb/acrobat-downloads.html",
       "note": "Licensed product. No public standalone installer; deploy via Adobe Admin Console / Creative Cloud packager. Version detection only. Credentials: sign in to the Adobe Admin Console (adminconsole.adobe.com) with your organization's Adobe ID / VIP or ETLA account — request access from your Adobe license administrator.",
@@ -56,6 +58,7 @@
       "name": "Adobe Acrobat Reader",
       "enabled": false,
       "source": "manual",
+      "swid": "7782",
       "infoUrl": "https://get.adobe.com/reader/enterprise/",
       "note": "Distributed via Adobe's enterprise distribution program under terms. Version detection only. Credentials: apply for the Adobe Reader Distribution license at adobe.com/distribute (Enterprise Reader agreement); the distribution portal login is issued by Adobe once the agreement is accepted.",
       "versionCheck": {
@@ -76,6 +79,7 @@
       "versionConstraint": { "major": 9 },
       "downloadUrl": "https://dlcdn.apache.org/tomcat/tomcat-9/v${version}/bin/apache-tomcat-${version}.exe",
       "assetName": "apache-tomcat-${version}.exe",
+      "swid": "4026",
       "note": "Pinned to the Tomcat 9.0.x line (latest patch within it). The download-90 page only lists the current 9.0.x release."
     },
     {
@@ -90,6 +94,7 @@
       "versionConstraint": { "major": 10 },
       "downloadUrl": "https://dlcdn.apache.org/tomcat/tomcat-10/v${version}/bin/apache-tomcat-${version}.exe",
       "assetName": "apache-tomcat-${version}.exe",
+      "swid": "4026",
       "note": "Pinned to the Tomcat 10.1.x line (latest patch within it). The download-10 page lists the current 10.1.x release."
     },
     {
@@ -97,6 +102,7 @@
       "name": "Citrix Virtual Apps and Desktops 7 LTSR",
       "enabled": false,
       "source": "manual",
+      "swid": "23861",
       "retention": { "purgeAfter": "18 months", "keepMinimum": 4 },
       "infoUrl": "https://www.citrix.com/downloads/citrix-virtual-apps-and-desktops/",
       "note": "Licensed. Downloads require a Citrix account (login-gated), so neither auto-download nor version detection is possible without credentials. LTSR ships as Cumulative Updates (e.g. 2203 LTSR CU7). Credentials: sign in at citrix.com/login with the Citrix account tied to your organization's active license/Customer Success Services (CSS) entitlement — request an account or entitlement from your Citrix account/reseller admin (Citrix Cloud org admin can grant access)."
@@ -162,7 +168,8 @@
         "source": "json-feed",
         "versionUrl": "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/8.0/releases.json",
         "versionField": "latest-release"
-      }
+      },
+      "swid": "24513"
     },
     {
       "id": "dotnet-desktop-10",
@@ -176,13 +183,15 @@
         "source": "json-feed",
         "versionUrl": "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/10.0/releases.json",
         "versionField": "latest-release"
-      }
+      },
+      "swid": "24513"
     },
     {
       "id": "filezilla",
       "name": "FileZilla",
       "enabled": false,
       "source": "manual",
+      "swid": "4330",
       "infoUrl": "https://filezilla-project.org/download.php?platform=win64",
       "note": "filezilla-project.org returns HTTP 403 to automated requests (bot protection), so the version can't be auto-detected. Use the download link to get it manually. Credentials: none required — the installer is a free public download; it is only blocked to automation, not gated behind a login."
     },
@@ -204,7 +213,8 @@
       "nexusApp": "git",
       "selectLatest": "max-semver",
       "repo": "git-for-windows/git",
-      "assetPattern": "Git-.*-64-bit\\.exe$"
+      "assetPattern": "Git-.*-64-bit\\.exe$",
+      "swid": "7025"
     },
     {
       "id": "google-chrome",
@@ -223,8 +233,7 @@
           "versionField": "version"
         }
       },
-      "swid": "17701",
-      "_swidComment": "DEMO swid: maps to SPOCC's simulated cellranger data. Replace with Chrome's real SPOCC swid before running against the live SPOCC API."
+      "swid": "5358"
     },
     {
       "id": "temurin-jre-8",
@@ -239,6 +248,7 @@
         "versionField": "version_data.semver"
       },
       "assetUrlField": "binaries.0.installer.link",
+      "swid": "3980",
       "note": "Eclipse Temurin JRE 8 (x64, Windows MSI). The Adoptium feature_releases/8 endpoint is already scoped to the Java 8 line, so this always tracks the latest 8uNNN patch."
     },
     {
@@ -254,6 +264,7 @@
         "versionField": "version_data.semver"
       },
       "assetUrlField": "binaries.0.installer.link",
+      "swid": "25977",
       "note": "Eclipse Temurin JDK 8 (x64, Windows MSI). Pinned to the Java 8 line via the Adoptium feature_releases/8 endpoint (latest 8uNNN patch)."
     },
     {
@@ -269,6 +280,7 @@
         "versionField": "version_data.semver"
       },
       "assetUrlField": "binaries.0.installer.link",
+      "swid": "25388",
       "note": "Eclipse Temurin JDK 17 (x64, Windows MSI). Pinned to the Java 17 line via the Adoptium feature_releases/17 endpoint (latest 17.0.x patch)."
     },
     {
@@ -284,6 +296,7 @@
         "versionField": "version_data.semver"
       },
       "assetUrlField": "binaries.0.installer.link",
+      "swid": "30138",
       "note": "Eclipse Temurin JDK 21 (x64, Windows MSI). Pinned to the Java 21 line via the Adoptium feature_releases/21 endpoint (latest 21.0.x patch)."
     },
     {
@@ -297,7 +310,8 @@
         "source": "scrape",
         "versionUrl": "https://learn.microsoft.com/en-us/officeupdates/current-channel",
         "versionRegex": "Version \\d+ \\(Build ([0-9.]+)\\)"
-      }
+      },
+      "swid": "33258"
     },
     {
       "id": "office-2024",
@@ -310,7 +324,8 @@
         "source": "scrape",
         "versionUrl": "https://learn.microsoft.com/en-us/officeupdates/update-history-office-2024",
         "versionRegex": "Version 2[0-9]{3} \\(Build ([0-9.]+)\\)"
-      }
+      },
+      "swid": "35788"
     },
     {
       "id": "firefox",
@@ -322,7 +337,8 @@
       "versionUrl": "https://product-details.mozilla.org/1.0/firefox_versions.json",
       "versionField": "LATEST_FIREFOX_VERSION",
       "downloadUrl": "https://download.mozilla.org/?product=firefox-${version}-ssl&os=win64&lang=en-US",
-      "assetName": "Firefox-Setup-${version}.exe"
+      "assetName": "Firefox-Setup-${version}.exe",
+      "swid": "3078"
     },
     {
       "id": "edge-webview2",
@@ -340,7 +356,8 @@
           "pick": "max-semver",
           "versionField": "ProductVersion"
         }
-      }
+      },
+      "swid": "24076"
     },
     {
       "id": "vcredist-x64",
@@ -349,7 +366,8 @@
       "source": "direct",
       "nexusApp": "vc-redist-x64",
       "url": "https://aka.ms/vs/17/release/vc_redist.x64.exe",
-      "assetName": "vc_redist.x64.exe"
+      "assetName": "vc_redist.x64.exe",
+      "swid": "39683"
     },
     {
       "id": "vcredist-x86",
@@ -358,7 +376,8 @@
       "source": "direct",
       "nexusApp": "vc-redist-x86",
       "url": "https://aka.ms/vs/17/release/vc_redist.x86.exe",
-      "assetName": "vc_redist.x86.exe"
+      "assetName": "vc_redist.x86.exe",
+      "swid": "39683"
     },
     {
       "id": "vscode",
@@ -373,8 +392,7 @@
         "versionUrl": "https://update.code.visualstudio.com/api/update/win32-x64/stable/latest",
         "versionField": "productVersion"
       },
-      "swid": "27701",
-      "_swidComment": "DEMO swid: maps to SPOCC's simulated RedisInsight data. Replace with VS Code's real SPOCC swid before running against the live SPOCC API."
+      "swid": "7215"
     },
     {
       "id": "nodejs",
@@ -392,6 +410,7 @@
       },
       "downloadUrl": "https://nodejs.org/dist/${version}/node-${version}-x64.msi",
       "assetName": "node-${version}-x64.msi",
+      "swid": "28476",
       "note": "Pinned to the Node.js 20.x line (latest 20 release). Change versionConstraint.major to track a different major line."
     },
     {
@@ -402,7 +421,8 @@
       "nexusApp": "notepad-plus-plus",
       "selectLatest": "max-semver",
       "repo": "notepad-plus-plus/notepad-plus-plus",
-      "assetPattern": "^npp\\..*Installer\\.x64\\.exe$"
+      "assetPattern": "^npp\\..*Installer\\.x64\\.exe$",
+      "swid": "5086"
     },
     {
       "id": "pgadmin4",
@@ -413,6 +433,7 @@
       "versionRegex": "v([0-9]+\\.[0-9]+)/",
       "pickMax": true,
       "downloadUrl": "https://ftp.postgresql.org/pub/pgadmin/pgadmin4/v${version}/windows/pgadmin4-${version}-x64.exe",
+      "swid": "12393",
       "note": "Detect-only."
     },
     {
@@ -423,6 +444,7 @@
       "versionUrl": "https://the.earth.li/~sgtatham/putty/latest/w64/",
       "versionRegex": "putty-64bit-([0-9.]+)-installer\\.msi",
       "downloadUrl": "https://the.earth.li/~sgtatham/putty/latest/w64/putty-64bit-${version}-installer.msi",
+      "swid": "4122",
       "note": "Detect-only."
     },
     {
@@ -431,7 +453,8 @@
       "enabled": true,
       "source": "sourceforge",
       "nexusApp": "pyscripter",
-      "project": "pyscripter"
+      "project": "pyscripter",
+      "swid": "16821"
     },
     {
       "id": "ssm-agent",
@@ -453,7 +476,8 @@
       "enabled": true,
       "source": "sourceforge",
       "nexusApp": "winscp",
-      "project": "winscp"
+      "project": "winscp",
+      "swid": "4487"
     }
   ]
 }

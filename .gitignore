@@ -35,3 +35,10 @@ docs/ac-*.md
 
 # Workflow run artifacts (plans, reviews, rationale) — internal scaffolding, not source.
 .agents/
+
+# User-supplied SWID source spreadsheets (e.g. CommonBaseline.xlsx). These are
+# the authoritative SWID input imported into config/software.json, not source,
+# and may be sensitive — keep them out of git.
+docs/CommonBaseline.xlsx
+docs/*.xlsx
+docs/*.csv
