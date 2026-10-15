@@ -610,6 +610,45 @@ Nexus links in the Location column. Tear down with
 Note: a **fresh** Nexus CE blocks uploads with HTTP 403 until its EULA is
 accepted.
 
+#### Upload installers by hand (drag-and-drop)
+
+Some products can't be auto-downloaded — they're licensed, login-gated, or
+bot-blocked (e.g. Adobe Acrobat, Citrix, FileZilla). For those, the dashboard
+has an **Upload to Nexus** page where you drop installers you obtained manually
+and file them into Nexus under the same
+`software/<app>/<file>` layout the automated fetcher uses, so everything lives
+in one place.
+
+**Prerequisites:** Nexus must be configured and reachable — set `NEXUS_URL`,
+`NEXUS_USERNAME`, and `NEXUS_PASSWORD` and enable the `nexus` destination in
+`config/software.json`. If Nexus isn't configured, the page shows a notice and
+the dropzone is disabled (there's nowhere to upload to).
+
+**Steps:**
+
+1. Start the dashboard with `npm run dev` and open **http://localhost:5173**
+   (or the container at **http://localhost:8787**). Go to the **Upload to
+   Nexus** page.
+2. **Add files** — drag one or more installers onto the dropzone, or click it to
+   browse. Allowed types: `.exe, .msi, .msp, .dmg, .pkg, .tar, .tar.gz, .tgz,
+   .zip`. Anything else is rejected with a message (the server enforces this,
+   not just the UI).
+3. **Pick a destination app** for each file from the dropdown. This is the app
+   folder the file lands under in Nexus (`software/<app>/…`); the list is every
+   entry in `config/software.json`.
+4. **Upload** — click **Upload** on a single row, or **Upload all** to process
+   the whole list (it shows an `n/n` progress counter). Each row shows its
+   status: Pending, Uploading, Uploaded (links to the Nexus location), Already
+   in Nexus, or Failed (with the reason).
+5. **Duplicates** — before uploading, the page checks whether the file already
+   exists in Nexus and marks it **Already in Nexus** instead of re-uploading. To
+   replace an existing file, turn on **Overwrite existing** first.
+
+Uploaded files use the same `${prefix}/${app}/${file}` layout as automated
+deliveries, so they appear in the dashboard's **Location** links and are audited
+by SPOCC alongside everything else. Large installers stream straight through to
+Nexus, so multi-hundred-MB files are fine.
+
 #### Retention / cleanup (purging old versions)
 
 Because each new version is uploaded under its own `…/<app>/<version>/…`
