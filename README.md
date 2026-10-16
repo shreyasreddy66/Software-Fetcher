@@ -1167,6 +1167,47 @@ It uses the `@Enterprise-GIS/spocc-check` npm package and defaults to
 **simulated mode** (canned data, no token, no network), since the real SPOCC API
 is only reachable from SBU or GitLab pipelines.
 
+### Updating SWIDs
+
+Each software entry's SWID is stored as a `swid` field on that entry in
+`config/software.json`. The audit looks up this value per app; an entry with no
+`swid` shows **"No known swid"** on the SPOCC Audit page.
+
+The authoritative source of SWIDs is the **Common Baseline** spreadsheet
+(`docs/CommonBaseline.xlsx`), which is gitignored (it's a sensitive, user-
+supplied input, not repo source). To update SWIDs:
+
+1. Get the current SWID values from the Common Baseline spreadsheet.
+2. For each software entry in `config/software.json`, set its `swid` to the
+   number for the matching product, e.g.:
+
+   ```json
+   {
+     "id": "firefox",
+     "name": "Mozilla Firefox",
+     "swid": "3078"
+   }
+   ```
+
+   Match by product — the spreadsheet's name and the config `name`/`id` don't
+   always read identically (e.g. "Firefox" vs. "Mozilla Firefox"). A `swid` may
+   be a plain registry number or a string; store it as a quoted string.
+
+3. **Re-run the audit** so the change takes effect. The dashboard reads the
+   last saved audit result (`state/spocc-audit.json`), not `software.json`
+   directly, so edits don't appear until the audit runs again. Click **Run
+   audit now** on the SPOCC Audit page, or run a fetch cycle (`npm run check`),
+   which audits at the end.
+
+Notes:
+
+- An entry with no matching baseline product can be left without a `swid` — it
+  will simply show "No known swid" (not an error).
+- In **simulated mode**, real SWIDs resolve to status **"unknown"** because the
+  canned SPOCC data only recognizes its own sample IDs. Real approval statuses
+  (approved / disapproved / not found) appear only against the **live** SPOCC
+  API in SBU/GitLab.
+
 See **[docs/SPOCC-AUDIT.md](docs/SPOCC-AUDIT.md)** for setup (npm registry +
 token, per-app SWIDs), simulated vs. live mode, the API, and troubleshooting.
 
