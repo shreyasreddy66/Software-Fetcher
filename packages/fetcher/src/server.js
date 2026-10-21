@@ -169,6 +169,7 @@ function buildModel() {
           note: entry.note || null,
           patchCount: s.patchCount != null ? s.patchCount : null,
           latestPatch: s.latestPatch || null,
+          patchesByProduct: s.patchesByProduct || [],
           versions: s.patchCount != null ? `${s.patchCount} patch(es)` : null,
           lastCheckedAt: s.lastCheckedAt || null,
         });

@@ -204,6 +204,17 @@ function Downloaded({ rows }) {
 }
 
 function Detect({ rows }) {
+  // Collapse state for expandable patch-set rows (Esri), mirroring the SPOCC
+  // audit collapsible. Keyed by the detect row id.
+  const [expanded, setExpanded] = useState(() => new Set());
+  const toggle = (key) =>
+    setExpanded((current) => {
+      const next = new Set(current);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+
   if (!rows.length) {
     return (
       <EmptyState
@@ -224,7 +235,7 @@ function Detect({ rows }) {
         <span className="quiet-note">{rows.length} tracked</span>
       </div>
       <div className="table-wrap">
-        <table className="data-table">
+        <table className="data-table spocc-grouped">
           <thead>
             <tr>
               <th>Software</th>
@@ -235,10 +246,27 @@ function Detect({ rows }) {
             </tr>
           </thead>
           <tbody>
-            {rows.map((item) => (
-              <tr key={item.id}>
+            {rows.map((item) => {
+              const groups = Array.isArray(item.patchesByProduct)
+                ? item.patchesByProduct
+                : [];
+              const hasGroups = groups.length > 0;
+              const isOpen = expanded.has(item.id);
+              return (
+              <Fragment key={item.id}>
+              <tr
+                className={hasGroups ? 'spocc-parent' : undefined}
+                onClick={hasGroups ? () => toggle(item.id) : undefined}
+                aria-expanded={hasGroups ? isOpen : undefined}
+              >
                 <td>
                   <div className="repo-name">
+                    {hasGroups && (
+                      <calcite-icon
+                        icon={isOpen ? 'chevron-down' : 'chevron-right'}
+                        scale="s"
+                      />
+                    )}
                     <RepoIcon icon="search" />
                     <div>
                       <strong>{item.name}</strong>
@@ -309,9 +337,65 @@ function Detect({ rows }) {
                   ) : (
                     <LinkCell url={item.link} />
                   )}
+                  {hasGroups && (
+                    <div className="cell-detail spocc-expand-hint">
+                      {isOpen ? 'Hide patches' : 'Show patches'}
+                    </div>
+                  )}
                 </td>
               </tr>
-            ))}
+              {hasGroups &&
+                isOpen &&
+                groups.map((group) => (
+                  <Fragment key={`${item.id}:${group.product}`}>
+                    <tr className="spocc-version-row">
+                      <td className="spocc-version-cell" colSpan={2}>
+                        <strong>{group.product}</strong>
+                      </td>
+                      <td colSpan={3}>
+                        <span className="mono">{group.count}</span>{' '}
+                        {group.count === 1 ? 'patch' : 'patches'}
+                        {group.capped && (
+                          <span className="quiet-note"> · showing newest 50</span>
+                        )}
+                      </td>
+                    </tr>
+                    {group.patches.map((p, idx) => (
+                      <tr
+                        key={`${item.id}:${group.product}:${p.qfeId || p.name || idx}`}
+                        className="spocc-version-row"
+                      >
+                        <td className="spocc-version-cell">
+                          <span className="mono">
+                            {p.name}
+                            {p.qfeId ? ` [${p.qfeId}]` : ''}
+                          </span>
+                          {p.critical && (
+                            <div className="cell-detail">
+                              <StatusBadge state="danger" label="critical" title="Critical patch" />
+                            </div>
+                          )}
+                        </td>
+                        <td>
+                          <span className="mono">{p.version ?? '—'}</span>
+                        </td>
+                        <td>{p.releaseDate || '—'}</td>
+                        <td />
+                        <td>
+                          <div className="cell-detail">
+                            <LinkCell url={p.url} label="Info" icon="launch" />
+                            {p.fileUrl && (
+                              <LinkCell url={p.fileUrl} label="Patch" icon="download" />
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </Fragment>
+                ))}
+              </Fragment>
+              );
+            })}
           </tbody>
         </table>
       </div>

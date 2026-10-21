@@ -146,6 +146,45 @@ function detectPatchSet(entry, resolved, currentState, report, nowIso) {
 
   const newPatches = patches.filter((p) => !seen.has(p.id));
 
+  // Group the already-matched patches by product for the expandable dashboard
+  // row. A patch's `products` is a comma-joined string; split it so a
+  // multi-product patch is bucketed under EACH product it lists. We do NOT
+  // touch the match/filter in esri-patches.js — this only groups what was
+  // already matched. `patches` is already newest-first by releaseDate, so
+  // bucketing in iteration order preserves newest-first within each group.
+  const PATCHES_PER_GROUP_CAP = 50;
+  const groupMap = new Map(); // product name -> array of compact patch objects
+  for (const p of patches) {
+    const compact = {
+      name: p.name,
+      qfeId: p.qfeId,
+      version: p.version,
+      releaseDate: p.releaseDate,
+      critical: !!p.critical,
+      url: p.url || null,
+      fileUrl: (p.files && p.files[0]) || null,
+    };
+    const names = String(p.products || "")
+      .split(",")
+      .map((n) => n.trim())
+      .filter(Boolean);
+    for (const name of names) {
+      if (!groupMap.has(name)) groupMap.set(name, []);
+      groupMap.get(name).push(compact);
+    }
+  }
+  const patchesByProduct = Array.from(groupMap.entries())
+    .sort((a, b) => a[0].localeCompare(b[0]))
+    .map(([product, groupPatches]) => {
+      const count = groupPatches.length;
+      return {
+        product,
+        count, // TRUE number of patches in this group (may exceed patches.length)
+        capped: count > PATCHES_PER_GROUP_CAP,
+        patches: groupPatches.slice(0, PATCHES_PER_GROUP_CAP),
+      };
+    });
+
   // Persist the full current set of ids + a summary.
   state.update(currentState, entry.id, {
     lastCheckedAt: nowIso,
@@ -153,6 +192,7 @@ function detectPatchSet(entry, resolved, currentState, report, nowIso) {
     esriPatchSet: true,
     note: entry.note || null,
     patchCount: patches.length,
+    patchesByProduct,
     seenPatchIds: patches.map((p) => p.id),
     latestPatch: patches[0]
       ? {
