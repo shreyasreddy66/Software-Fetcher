@@ -173,15 +173,22 @@ function buildModel() {
           lastCheckedAt: s.lastCheckedAt || null,
         });
       } else {
+        // Base-product detect rows (e.g. the four Esri base products + the
+        // generic scrape entries). versionSource marks whether the shown
+        // version came from the live HTML scrape or the Esri patch-feed
+        // fallback; patchFallback carries the patch's links for the UI.
+        const patchFallback = s.patchFallback || null;
         detect.push({
           id: entry.id,
           name: entry.name,
           source: entry.source,
           detectedVersion: s.detectedVersion || s.latestVersion || null,
           detectedAt: s.detectedAt || null,
-          link: s.detectedLink || entry.infoUrl || null,
+          link: (patchFallback && patchFallback.url) || s.detectedLink || entry.infoUrl || null,
           lastCheckedAt: s.lastCheckedAt || null,
           note: entry.note || null,
+          versionSource: s.versionSource || "scrape",
+          patchFallback,
         });
       }
     } else {

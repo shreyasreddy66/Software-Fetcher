@@ -152,6 +152,7 @@
       "mode": "detect",
       "versionUrl": "https://doc.esri.com/en/arcgis-pro/latest/get-started/whats-new-in-arcgis-pro.html",
       "versionRegex": "What's new in ArcGIS Pro ([0-9.]+)",
+      "patchFallbackProduct": "ArcGIS Pro",
       "infoUrl": "https://my.esri.com",
       "note": "Detect-only · base product GA version scraped from the Esri docs (best-effort). Esri software downloads require a My Esri account (my.esri.com) tied to your organization's maintenance/licensing — request access from your organization's My Esri administrator. Full product installers require My Esri sign-in."
     },
@@ -163,6 +164,7 @@
       "mode": "detect",
       "versionUrl": "https://enterprise.arcgis.com/en/get-started/latest/windows/what-s-new-in-arcgis-enterprise.htm",
       "versionRegex": "What's new in ArcGIS Enterprise ([0-9.]+)",
+      "patchFallbackProduct": "ArcGIS Enterprise",
       "infoUrl": "https://my.esri.com",
       "note": "Detect-only · base product GA version scraped from the Esri docs (best-effort). Esri software downloads require a My Esri account (my.esri.com) tied to your organization's maintenance/licensing — request access from your organization's My Esri administrator. Full product installers require My Esri sign-in."
     },
@@ -174,6 +176,7 @@
       "mode": "detect",
       "versionUrl": "https://enterprise.arcgis.com/en/get-started/latest/windows/what-s-new-in-arcgis-enterprise.htm",
       "versionRegex": "What's new in ArcGIS Enterprise ([0-9.]+)",
+      "patchFallbackProduct": "ArcGIS Server",
       "infoUrl": "https://my.esri.com",
       "note": "Detect-only · base product GA version scraped from the Esri docs (best-effort; ArcGIS Server ships on the ArcGIS Enterprise release train). Esri software downloads require a My Esri account (my.esri.com) tied to your organization's maintenance/licensing — request access from your organization's My Esri administrator. Full product installers require My Esri sign-in."
     },
@@ -185,6 +188,7 @@
       "mode": "detect",
       "versionUrl": "https://enterprise.arcgis.com/en/get-started/latest/windows/what-s-new-in-arcgis-enterprise.htm",
       "versionRegex": "What's new in ArcGIS Enterprise ([0-9.]+)",
+      "patchFallbackProduct": "Portal for ArcGIS",
       "infoUrl": "https://my.esri.com",
       "note": "Detect-only · base product GA version scraped from the Esri docs (best-effort; Portal for ArcGIS ships on the ArcGIS Enterprise release train). Esri software downloads require a My Esri account (my.esri.com) tied to your organization's maintenance/licensing — request access from your organization's My Esri administrator. Full product installers require My Esri sign-in."
     },

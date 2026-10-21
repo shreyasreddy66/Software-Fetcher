@@ -259,6 +259,17 @@ function Detect({ rows }) {
                       </div>
                       {item.note && <div className="cell-detail quiet-note">{item.note}</div>}
                     </>
+                  ) : item.versionSource === 'patch-fallback' && item.patchFallback ? (
+                    <>
+                      <span className="mono">
+                        latest patch: {item.patchFallback.qfeId || item.patchFallback.name}
+                        {item.patchFallback.releaseDate ? ` (${item.patchFallback.releaseDate})` : ''}
+                      </span>
+                      <div className="cell-detail quiet-note">
+                        fallback · from patch feed (not a confirmed GA release)
+                      </div>
+                      {item.note && <div className="cell-detail">{item.note}</div>}
+                    </>
                   ) : (
                     <>
                       <span className="mono">{item.detectedVersion ?? 'unknown'}</span>
@@ -279,6 +290,17 @@ function Detect({ rows }) {
                       {item.latestPatch.fileUrl && (
                         <LinkCell
                           url={item.latestPatch.fileUrl}
+                          label="Patch"
+                          icon="download"
+                        />
+                      )}
+                    </div>
+                  ) : item.versionSource === 'patch-fallback' && item.patchFallback ? (
+                    <div className="cell-detail">
+                      <LinkCell url={item.link} label="Info" icon="launch" />
+                      {item.patchFallback.fileUrl && (
+                        <LinkCell
+                          url={item.patchFallback.fileUrl}
                           label="Patch"
                           icon="download"
                         />

@@ -272,6 +272,11 @@ async function detectVersion(entry, currentState, report) {
     note: entry.note || null,
     detectedVersion: latestVersion,
     detectedAt: changed ? nowIso : previous.detectedAt || nowIso,
+    // How the version was resolved: a real HTML scrape ("scrape") or the Esri
+    // patch-feed fallback ("patch-fallback"). Carries the patch link fields so
+    // the dashboard can mark the row patch-derived and link to it.
+    versionSource: resolved.versionSource || "scrape",
+    patchFallback: resolved.patchFallback || null,
   });
   state.save(currentState);
 
@@ -288,6 +293,7 @@ async function detectVersion(entry, currentState, report) {
   //     product page for licensed software, else
   //  3. null (nothing to link).
   const downloadLink =
+    (resolved.patchFallback && resolved.patchFallback.url) ||
     resolved.downloadUrl ||
     entry.infoUrl ||
     (entry.versionCheck && entry.versionCheck.infoUrl) ||
