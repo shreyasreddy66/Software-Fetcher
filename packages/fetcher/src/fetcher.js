@@ -155,7 +155,13 @@ function detectPatchSet(entry, resolved, currentState, report, nowIso) {
     patchCount: patches.length,
     seenPatchIds: patches.map((p) => p.id),
     latestPatch: patches[0]
-      ? { name: patches[0].name, qfeId: patches[0].qfeId, releaseDate: patches[0].releaseDate }
+      ? {
+          name: patches[0].name,
+          qfeId: patches[0].qfeId,
+          releaseDate: patches[0].releaseDate,
+          url: patches[0].url || null,
+          fileUrl: (patches[0].files && patches[0].files[0]) || null,
+        }
       : null,
     detectedVersion: `${patches.length} patch(es)`,
     detectedAt: newPatches.length ? nowIso : prev.detectedAt || nowIso,
@@ -760,4 +766,4 @@ function printStatus() {
   console.log("");
 }
 
-module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning, getLastPurge };
+module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning, getLastPurge, resolveMode };

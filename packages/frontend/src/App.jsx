@@ -247,8 +247,24 @@ function Detect({ rows }) {
                   </div>
                 </td>
                 <td>
-                  <span className="mono">{item.detectedVersion ?? 'unknown'}</span>
-                  {item.note && <div className="cell-detail">{item.note}</div>}
+                  {item.latestPatch ? (
+                    <>
+                      <span className="mono">
+                        {item.latestPatch.name}
+                        {item.latestPatch.qfeId ? ` [${item.latestPatch.qfeId}]` : ''}
+                      </span>
+                      <div className="cell-detail">
+                        {item.latestPatch.releaseDate ? `${item.latestPatch.releaseDate} · ` : ''}
+                        {item.versions ?? `${item.patchCount ?? 0} patch(es)`}
+                      </div>
+                      {item.note && <div className="cell-detail quiet-note">{item.note}</div>}
+                    </>
+                  ) : (
+                    <>
+                      <span className="mono">{item.detectedVersion ?? 'unknown'}</span>
+                      {item.note && <div className="cell-detail">{item.note}</div>}
+                    </>
+                  )}
                 </td>
                 <td>
                   <DateCell value={item.detectedAt} />
@@ -257,7 +273,20 @@ function Detect({ rows }) {
                   <DateCell value={item.lastCheckedAt} />
                 </td>
                 <td>
-                  <LinkCell url={item.link} />
+                  {item.latestPatch ? (
+                    <div className="cell-detail">
+                      <LinkCell url={item.link} label="Info" icon="launch" />
+                      {item.latestPatch.fileUrl && (
+                        <LinkCell
+                          url={item.latestPatch.fileUrl}
+                          label="Patch"
+                          icon="download"
+                        />
+                      )}
+                    </div>
+                  ) : (
+                    <LinkCell url={item.link} />
+                  )}
                 </td>
               </tr>
             ))}
