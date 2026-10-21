@@ -346,28 +346,18 @@ function Detect({ rows }) {
               </tr>
               {hasGroups &&
                 isOpen &&
-                groups.map((group) => (
-                  <Fragment key={`${item.id}:${group.product}`}>
-                    <tr className="spocc-version-row">
-                      <td className="spocc-version-cell" colSpan={2}>
+                groups.map((group) => {
+                  const p = group.latestPatch || {};
+                  return (
+                    <tr
+                      key={`${item.id}:${group.product}`}
+                      className="spocc-version-row"
+                    >
+                      <td className="spocc-version-cell">
                         <strong>{group.product}</strong>
-                      </td>
-                      <td colSpan={3}>
-                        <span className="mono">{group.count}</span>{' '}
-                        {group.count === 1 ? 'patch' : 'patches'}
-                        {group.capped && (
-                          <span className="quiet-note"> · showing newest 50</span>
-                        )}
-                      </td>
-                    </tr>
-                    {group.patches.map((p, idx) => (
-                      <tr
-                        key={`${item.id}:${group.product}:${p.qfeId || p.name || idx}`}
-                        className="spocc-version-row"
-                      >
-                        <td className="spocc-version-cell">
+                        <div className="cell-detail">
                           <span className="mono">
-                            {p.name}
+                            {p.name || '—'}
                             {p.qfeId ? ` [${p.qfeId}]` : ''}
                           </span>
                           {p.critical && (
@@ -375,24 +365,28 @@ function Detect({ rows }) {
                               <StatusBadge state="danger" label="critical" title="Critical patch" />
                             </div>
                           )}
-                        </td>
-                        <td>
-                          <span className="mono">{p.version ?? '—'}</span>
-                        </td>
-                        <td>{p.releaseDate || '—'}</td>
-                        <td />
-                        <td>
-                          <div className="cell-detail">
-                            <LinkCell url={p.url} label="Info" icon="launch" />
-                            {p.fileUrl && (
-                              <LinkCell url={p.fileUrl} label="Patch" icon="download" />
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </Fragment>
-                ))}
+                        </div>
+                      </td>
+                      <td>
+                        <span className="mono">{p.version ?? '—'}</span>
+                      </td>
+                      <td>{p.releaseDate || '—'}</td>
+                      <td>
+                        {group.count > 1 && (
+                          <span className="quiet-note">latest of {group.count}</span>
+                        )}
+                      </td>
+                      <td>
+                        <div className="cell-detail">
+                          <LinkCell url={p.url} label="Info" icon="launch" />
+                          {p.fileUrl && (
+                            <LinkCell url={p.fileUrl} label="Patch" icon="download" />
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </Fragment>
               );
             })}
