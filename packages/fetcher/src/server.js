@@ -136,7 +136,8 @@ function buildModel() {
   for (const entry of config.software || []) {
     const s = state.get(st, entry.id) || {};
     const isManual = entry.source === "manual";
-    const isDetect = !isManual && (entry.mode === "detect" || entry.source === "scrape");
+    const isDetect =
+      !isManual && (fetcher.resolveMode(entry) === "detect" || entry.source === "scrape");
 
     if (isManual) {
       manual.push({
@@ -150,16 +151,47 @@ function buildModel() {
         note: entry.note || s.note || null,
       });
     } else if (isDetect) {
-      detect.push({
-        id: entry.id,
-        name: entry.name,
-        source: entry.source,
-        detectedVersion: s.detectedVersion || s.latestVersion || null,
-        detectedAt: s.detectedAt || null,
-        link: s.detectedLink || null,
-        lastCheckedAt: s.lastCheckedAt || null,
-        note: entry.note || null,
-      });
+      // Esri patch-set entries carry extra data: a patch count, the newest
+      // patch (with its info-page + direct-file links), and a credentials note
+      // so the UI can offer an info link AND a direct patch-download link.
+      const isPatchSet = !!s.esriPatchSet || entry.source === "esri-patches";
+      if (isPatchSet) {
+        detect.push({
+          id: entry.id,
+          name: entry.name,
+          source: entry.source,
+          detectedVersion: s.detectedVersion || null,
+          detectedAt: s.detectedAt || null,
+          link:
+            entry.infoUrl ||
+            (s.latestPatch && s.latestPatch.url) ||
+            "https://my.esri.com",
+          note: entry.note || null,
+          patchCount: s.patchCount != null ? s.patchCount : null,
+          latestPatch: s.latestPatch || null,
+          patchesByProduct: s.patchesByProduct || [],
+          versions: s.patchCount != null ? `${s.patchCount} patch(es)` : null,
+          lastCheckedAt: s.lastCheckedAt || null,
+        });
+      } else {
+        // Base-product detect rows (e.g. the four Esri base products + the
+        // generic scrape entries). versionSource marks whether the shown
+        // version came from the live HTML scrape or the Esri patch-feed
+        // fallback; patchFallback carries the patch's links for the UI.
+        const patchFallback = s.patchFallback || null;
+        detect.push({
+          id: entry.id,
+          name: entry.name,
+          source: entry.source,
+          detectedVersion: s.detectedVersion || s.latestVersion || null,
+          detectedAt: s.detectedAt || null,
+          link: (patchFallback && patchFallback.url) || s.detectedLink || entry.infoUrl || null,
+          lastCheckedAt: s.lastCheckedAt || null,
+          note: entry.note || null,
+          versionSource: s.versionSource || "scrape",
+          patchFallback,
+        });
+      }
     } else {
       // Only consider deliveries whose destination is CURRENTLY enabled, so the
       // Location reflects the active config — not a stale delivery from a run

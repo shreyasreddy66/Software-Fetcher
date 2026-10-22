@@ -146,6 +146,47 @@ function detectPatchSet(entry, resolved, currentState, report, nowIso) {
 
   const newPatches = patches.filter((p) => !seen.has(p.id));
 
+  // Group the already-matched patches by product for the dashboard row, keeping
+  // only the LATEST patch per product (not every patch). A patch's `products`
+  // is a comma-joined string; split it so a multi-product patch is considered
+  // under EACH product it lists. We do NOT touch the match/filter in
+  // esri-patches.js — this only summarizes what was already matched. `patches`
+  // is already newest-first by releaseDate, so the FIRST patch seen for a
+  // product (iteration order) is that product's latest. `count` keeps the true
+  // number of patches for that product so the UI can show "latest of N".
+  const groupMap = new Map(); // product name -> { latest patch, count }
+  for (const p of patches) {
+    const names = String(p.products || "")
+      .split(",")
+      .map((n) => n.trim())
+      .filter(Boolean);
+    for (const name of names) {
+      let group = groupMap.get(name);
+      if (!group) {
+        group = {
+          product: name,
+          count: 0,
+          latestPatch: {
+            name: p.name,
+            qfeId: p.qfeId,
+            version: p.version,
+            releaseDate: p.releaseDate,
+            critical: !!p.critical,
+            url: p.url || null,
+            fileUrl: (p.files && p.files[0]) || null,
+          },
+        };
+        groupMap.set(name, group);
+      }
+      // `patches` is newest-first, so the first one stored is already the
+      // latest; later patches for the same product only bump the count.
+      group.count += 1;
+    }
+  }
+  const patchesByProduct = Array.from(groupMap.values()).sort((a, b) =>
+    a.product.localeCompare(b.product)
+  );
+
   // Persist the full current set of ids + a summary.
   state.update(currentState, entry.id, {
     lastCheckedAt: nowIso,
@@ -153,9 +194,16 @@ function detectPatchSet(entry, resolved, currentState, report, nowIso) {
     esriPatchSet: true,
     note: entry.note || null,
     patchCount: patches.length,
+    patchesByProduct,
     seenPatchIds: patches.map((p) => p.id),
     latestPatch: patches[0]
-      ? { name: patches[0].name, qfeId: patches[0].qfeId, releaseDate: patches[0].releaseDate }
+      ? {
+          name: patches[0].name,
+          qfeId: patches[0].qfeId,
+          releaseDate: patches[0].releaseDate,
+          url: patches[0].url || null,
+          fileUrl: (patches[0].files && patches[0].files[0]) || null,
+        }
       : null,
     detectedVersion: `${patches.length} patch(es)`,
     detectedAt: newPatches.length ? nowIso : prev.detectedAt || nowIso,
@@ -266,6 +314,11 @@ async function detectVersion(entry, currentState, report) {
     note: entry.note || null,
     detectedVersion: latestVersion,
     detectedAt: changed ? nowIso : previous.detectedAt || nowIso,
+    // How the version was resolved: a real HTML scrape ("scrape") or the Esri
+    // patch-feed fallback ("patch-fallback"). Carries the patch link fields so
+    // the dashboard can mark the row patch-derived and link to it.
+    versionSource: resolved.versionSource || "scrape",
+    patchFallback: resolved.patchFallback || null,
   });
   state.save(currentState);
 
@@ -282,6 +335,7 @@ async function detectVersion(entry, currentState, report) {
   //     product page for licensed software, else
   //  3. null (nothing to link).
   const downloadLink =
+    (resolved.patchFallback && resolved.patchFallback.url) ||
     resolved.downloadUrl ||
     entry.infoUrl ||
     (entry.versionCheck && entry.versionCheck.infoUrl) ||
@@ -760,4 +814,4 @@ function printStatus() {
   console.log("");
 }
 
-module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning, getLastPurge };
+module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning, getLastPurge, resolveMode };

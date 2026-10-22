@@ -58,6 +58,88 @@ function productsMatch(patchProducts, targets) {
 }
 
 /**
+ * Normalize a raw feed patch object (inside a version bucket) into the shape
+ * the rest of the tool consumes. Shared by resolveLatest (the patch-set row)
+ * and fetchNewestPatchForProduct (the base-product fallback) so both produce
+ * identical patch objects.
+ */
+function normalizePatch(patch, version) {
+  const qfe = patch.QFE_ID || patch.Name || "";
+  const key = `${version}:${qfe}`;
+  return {
+    id: key, // stable identifier for diffing across runs
+    qfeId: patch.QFE_ID || "",
+    name: patch.Name || "",
+    products: patch.Products || "",
+    platform: patch.Platform || "",
+    version,
+    releaseDate: patch.ReleaseDate || "",
+    critical: isTrueLike(patch.Critical),
+    // Prefer the human-readable patch page; fall back to the first file.
+    url: patch.url || (Array.isArray(patch.PatchFiles) ? patch.PatchFiles[0] : "") || "",
+    files: Array.isArray(patch.PatchFiles) ? patch.PatchFiles : [],
+  };
+}
+
+// Tiny module-level single-flight cache so the four base-product fallbacks plus
+// the patch-set entry fetch the ~800KB feed once per cycle instead of up to
+// five times. Correctness never depends on it; it only avoids redundant fetches
+// within a short window. Keyed by feed URL.
+const FEED_CACHE_TTL_MS = 60 * 1000;
+const feedCache = new Map(); // url -> { at, promise }
+
+function getFeed(feedUrl) {
+  const url = feedUrl || DEFAULT_FEED;
+  const now = Date.now();
+  const cached = feedCache.get(url);
+  if (cached && now - cached.at < FEED_CACHE_TTL_MS) {
+    return cached.promise;
+  }
+  const promise = http.getJson(url).catch((err) => {
+    // Don't cache a failed fetch — allow the next caller to retry.
+    feedCache.delete(url);
+    throw err;
+  });
+  feedCache.set(url, { at: now, promise });
+  return promise;
+}
+
+/**
+ * Resolve the NEWEST individual patch for a single base product from the Esri
+ * feed, across ALL version buckets (NOT limited to any configured versions).
+ * Used as a fallback by the scrape source when a base-product's HTML GA-version
+ * scrape yields nothing. "Newest" = most recent ReleaseDate (MM/DD/YYYY) among
+ * all patches whose Products string matches `productName` (case-insensitive
+ * substring, via productsMatch).
+ *
+ * @param {string} productName  e.g. "ArcGIS Enterprise"
+ * @param {{ feedUrl?: string }} [opts]
+ * @returns {Promise<null | { id, qfeId, name, products, platform, version,
+ *   releaseDate, critical, url, files }>} the newest matching patch, or null.
+ */
+async function fetchNewestPatchForProduct(productName, opts = {}) {
+  const name = String(productName || "").trim();
+  if (!name) return null;
+
+  const feed = await getFeed(opts.feedUrl);
+  const productBuckets = Array.isArray(feed.Product) ? feed.Product : [];
+
+  const matches = [];
+  for (const bucket of productBuckets) {
+    const version = String(bucket.version || "");
+    for (const patch of bucket.patches || []) {
+      if (!productsMatch(patch.Products, [name])) continue;
+      matches.push(normalizePatch(patch, version));
+    }
+  }
+
+  if (matches.length === 0) return null;
+
+  matches.sort((a, b) => parseDate(b.releaseDate) - parseDate(a.releaseDate));
+  return matches[0];
+}
+
+/**
  * @returns {Promise<{
  *   versionStrategy: "patch-set",
  *   version: string,          // a human summary, e.g. "29 patches (11.5)"
@@ -79,7 +161,7 @@ async function resolveLatest(entry) {
   }
 
   const feedUrl = entry.feedUrl || DEFAULT_FEED;
-  const feed = await http.getJson(feedUrl);
+  const feed = await getFeed(feedUrl);
   const productBuckets = Array.isArray(feed.Product) ? feed.Product : [];
 
   const patches = [];
@@ -94,24 +176,11 @@ async function resolveLatest(entry) {
       if (!platformMatches(patch.Platform, platform)) continue;
       if (!productsMatch(patch.Products, products)) continue;
 
-      const qfe = patch.QFE_ID || patch.Name || "";
-      const key = `${version}:${qfe}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const normalized = normalizePatch(patch, version);
+      if (seen.has(normalized.id)) continue;
+      seen.add(normalized.id);
 
-      patches.push({
-        id: key, // stable identifier for diffing across runs
-        qfeId: patch.QFE_ID || "",
-        name: patch.Name || "",
-        products: patch.Products || "",
-        platform: patch.Platform || "",
-        version,
-        releaseDate: patch.ReleaseDate || "",
-        critical: isTrueLike(patch.Critical),
-        // Prefer the human-readable patch page; fall back to the first file.
-        url: patch.url || (Array.isArray(patch.PatchFiles) ? patch.PatchFiles[0] : "") || "",
-        files: Array.isArray(patch.PatchFiles) ? patch.PatchFiles : [],
-      });
+      patches.push(normalized);
     }
   }
 
@@ -131,4 +200,8 @@ function parseDate(mdy) {
   return new Date(Number(m[3]), Number(m[1]) - 1, Number(m[2])).getTime();
 }
 
-module.exports = { resolveLatest, __test: { toList, productsMatch, platformMatches } };
+module.exports = {
+  resolveLatest,
+  fetchNewestPatchForProduct,
+  __test: { toList, productsMatch, platformMatches, normalizePatch, getFeed },
+};

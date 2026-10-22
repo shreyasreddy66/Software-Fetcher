@@ -125,8 +125,8 @@
       "_swidComment": "DEMO swid: maps to SPOCC's simulated Express data (approved+disapproved versions) so the audit shows real statuses locally. Replace with this app's real SPOCC swid before running against the live SPOCC API in SBU/GitLab."
     },
     {
-      "id": "esri-patches-11.5",
-      "name": "Esri ArcGIS Patches (11.5)",
+      "id": "esri-patches",
+      "name": "Esri ArcGIS Patches",
       "enabled": true,
       "source": "esri-patches",
       "products": [
@@ -134,13 +134,63 @@
         "ArcGIS Enterprise",
         "ArcGIS GeoEvent Server",
         "ArcGIS Server",
-        "Portal for ArcGIS"
+        "Portal for ArcGIS",
+        "ArcGIS Pro"
       ],
-      "versions": ["11.5"],
+      "versions": ["11.0", "11.1", "11.2", "11.3", "11.4", "11.5", "12.0", "12.1"],
       "platform": "All",
       "criticalOnly": false,
       "alertOnFirstRun": false,
-      "note": "Detect-only. Alerts when Esri publishes a new patch (incl. QFE/patch-level) for these products. Feed: content.esri.com/patch_notification/patches.json. The bash scripts in scripts/ handle the actual Nexus sync."
+      "infoUrl": "https://my.esri.com",
+      "note": "Esri software downloads require a My Esri account (my.esri.com) tied to your organization's maintenance/licensing — request access from your organization's My Esri administrator. Patch files linked here download directly; full product installers require My Esri sign-in."
+    },
+    {
+      "id": "arcgis-pro",
+      "name": "ArcGIS Pro",
+      "enabled": true,
+      "source": "scrape",
+      "mode": "detect",
+      "versionUrl": "https://doc.esri.com/en/arcgis-pro/latest/get-started/whats-new-in-arcgis-pro.html",
+      "versionRegex": "What's new in ArcGIS Pro ([0-9.]+)",
+      "patchFallbackProduct": "ArcGIS Pro",
+      "infoUrl": "https://my.esri.com",
+      "note": "Detect-only · base product GA version scraped from the Esri docs (best-effort). Esri software downloads require a My Esri account (my.esri.com) tied to your organization's maintenance/licensing — request access from your organization's My Esri administrator. Full product installers require My Esri sign-in."
+    },
+    {
+      "id": "arcgis-enterprise",
+      "name": "ArcGIS Enterprise",
+      "enabled": true,
+      "source": "scrape",
+      "mode": "detect",
+      "versionUrl": "https://enterprise.arcgis.com/en/get-started/latest/windows/what-s-new-in-arcgis-enterprise.htm",
+      "versionRegex": "What's new in ArcGIS Enterprise ([0-9.]+)",
+      "patchFallbackProduct": "ArcGIS Enterprise",
+      "infoUrl": "https://my.esri.com",
+      "note": "Detect-only · base product GA version scraped from the Esri docs (best-effort). Esri software downloads require a My Esri account (my.esri.com) tied to your organization's maintenance/licensing — request access from your organization's My Esri administrator. Full product installers require My Esri sign-in."
+    },
+    {
+      "id": "arcgis-server",
+      "name": "ArcGIS Server",
+      "enabled": true,
+      "source": "scrape",
+      "mode": "detect",
+      "versionUrl": "https://enterprise.arcgis.com/en/get-started/latest/windows/what-s-new-in-arcgis-enterprise.htm",
+      "versionRegex": "What's new in ArcGIS Enterprise ([0-9.]+)",
+      "patchFallbackProduct": "ArcGIS Server",
+      "infoUrl": "https://my.esri.com",
+      "note": "Detect-only · base product GA version scraped from the Esri docs (best-effort; ArcGIS Server ships on the ArcGIS Enterprise release train). Esri software downloads require a My Esri account (my.esri.com) tied to your organization's maintenance/licensing — request access from your organization's My Esri administrator. Full product installers require My Esri sign-in."
+    },
+    {
+      "id": "portal-for-arcgis",
+      "name": "Portal for ArcGIS",
+      "enabled": true,
+      "source": "scrape",
+      "mode": "detect",
+      "versionUrl": "https://enterprise.arcgis.com/en/get-started/latest/windows/what-s-new-in-arcgis-enterprise.htm",
+      "versionRegex": "What's new in ArcGIS Enterprise ([0-9.]+)",
+      "patchFallbackProduct": "Portal for ArcGIS",
+      "infoUrl": "https://my.esri.com",
+      "note": "Detect-only · base product GA version scraped from the Esri docs (best-effort; Portal for ArcGIS ships on the ArcGIS Enterprise release train). Esri software downloads require a My Esri account (my.esri.com) tied to your organization's maintenance/licensing — request access from your organization's My Esri administrator. Full product installers require My Esri sign-in."
     },
     {
       "id": "cloudwatch-agent",
