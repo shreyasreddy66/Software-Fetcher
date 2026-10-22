@@ -40,7 +40,7 @@
     "concurrently": "9.1.2"
   },
   "swapids": {
-    "concurrently": ""
+    "concurrently": "18720"
   },
   "allowScripts": {
     "esbuild@0.21.5": true
