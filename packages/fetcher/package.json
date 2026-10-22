@@ -30,19 +30,19 @@
     "node": ">=20"
   },
   "dependencies": {
-    "@Enterprise-GIS/spocc-check": "^1.1.4",
-    "node-cron": "^3.0.3",
-    "node-notifier": "^10.0.1",
-    "nodemailer": "^10.0.10"
+    "@Enterprise-GIS/spocc-check": "1.1.4",
+    "node-cron": "3.0.3",
+    "node-notifier": "10.0.1",
+    "nodemailer": "10.0.10"
   },
   "devDependencies": {
-    "smtp-server": "^3.19.13"
+    "smtp-server": "3.19.2"
   },
   "swapids": {
     "@Enterprise-GIS/spocc-check": "",
-    "node-cron": "",
+    "node-cron": "16743",
     "node-notifier": "",
-    "nodemailer": "",
-    "smtp-server": ""
+    "nodemailer": "17405",
+    "smtp-server": "41627"
   }
 }
