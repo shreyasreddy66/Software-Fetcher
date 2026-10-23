@@ -174,6 +174,10 @@ function detectPatchSet(entry, resolved, currentState, report, nowIso) {
             critical: !!p.critical,
             url: p.url || null,
             fileUrl: (p.files && p.files[0]) || null,
+            // "New since last check": this product's latest patch wasn't in the
+            // previous run's seen-id set. Suppressed on the first run (which is
+            // a silent baseline), matching how new-patch alerts behave.
+            isNew: !firstRun && !seen.has(p.id),
           },
         };
         groupMap.set(name, group);

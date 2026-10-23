@@ -355,6 +355,13 @@ function Detect({ rows }) {
                     >
                       <td className="spocc-version-cell">
                         <strong>{group.product}</strong>
+                        {p.isNew && (
+                          <StatusBadge
+                            state="success"
+                            label="new"
+                            title="Latest patch is new since the last check"
+                          />
+                        )}
                         <div className="cell-detail">
                           <span className="mono">
                             {p.name || '—'}
