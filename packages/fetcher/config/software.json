@@ -15,14 +15,35 @@
       "repo": "Enterprise_GIS_software",
       "prefix": "software",
       "layout": "${prefix}/${app}/${version}/${file}",
+      "urlEnv": "NEXUS_URL",
+      "usernameEnv": "NEXUS_USERNAME",
+      "passwordEnv": "NEXUS_PASSWORD",
       "retention": {
         "enabled": false,
         "purgeAfter": "3 months",
         "keepMinimum": 1,
         "dryRun": false
       },
-      "_comment": "Set enabled=true and provide NEXUS_URL, NEXUS_USERNAME, NEXUS_PASSWORD env vars. Uploads to {NEXUS_URL}/repository/{repo}/software/{app}/{version}/{file}. The {app} folder is an entry's nexusApp (falling back to its id).",
+      "_comment": "Set enabled=true and provide NEXUS_URL, NEXUS_USERNAME, NEXUS_PASSWORD env vars. Uploads to {NEXUS_URL}/repository/{repo}/software/{app}/{version}/{file}. The {app} folder is an entry's nexusApp (falling back to its id). urlEnv/usernameEnv/passwordEnv name the env vars this destination reads; they default to NEXUS_URL/NEXUS_USERNAME/NEXUS_PASSWORD, so omitting them keeps the original behavior.",
       "_retentionComment": "retention (optional, destructive — off by default): after each run, delete superseded versions of each app from Nexus. keepMinimum newest versions per app are always kept (so the current installer is never purged); among the rest, any older than purgeAfter are deleted. purgeAfter defaults to '3 months' when omitted and accepts '1 month', '30 days', '6 weeks', '90d', etc. Set dryRun=true to log what would be deleted without deleting. Run on demand with `npm run purge` (add --dry-run)."
+    },
+    {
+      "type": "nexus",
+      "enabled": false,
+      "label": "nexus-env2",
+      "repo": "Enterprise_GIS_software_env2",
+      "prefix": "software",
+      "layout": "${prefix}/${app}/${version}/${file}",
+      "urlEnv": "NEXUS2_URL",
+      "usernameEnv": "NEXUS2_USERNAME",
+      "passwordEnv": "NEXUS2_PASSWORD",
+      "retention": {
+        "enabled": false,
+        "purgeAfter": "3 months",
+        "keepMinimum": 1,
+        "dryRun": false
+      },
+      "_comment": "Opt-in SECOND Nexus environment (disabled by default). Set enabled=true and provide NEXUS2_URL, NEXUS2_USERNAME, NEXUS2_PASSWORD env vars to mirror every delivery and dashboard upload to a second Nexus. Fully independent of the first environment's URL and credentials; leaving it disabled keeps single-environment behavior exactly as before."
     }
   ],
 

@@ -538,7 +538,7 @@ async function processEntry(entry, config, currentState, report) {
 
   const anyOk = deliveries.some((d) => d.ok);
   deliveries.filter((d) => !d.ok).forEach((d) =>
-    report.errors.push(`${entry.name}: delivery to ${d.type} failed — ${d.error}`)
+    report.errors.push(`${entry.name}: delivery to ${d.label || d.type} failed — ${d.error}`)
   );
 
   // Only record the version as fetched if at least one destination succeeded,
@@ -549,7 +549,7 @@ async function processEntry(entry, config, currentState, report) {
       fetchedAt: nowIso,
       assetName: deliveredName,
       fingerprint: latest.fingerprint || null,
-      deliveries: deliveries.filter((d) => d.ok).map((d) => ({ type: d.type, location: d.location })),
+      deliveries: deliveries.filter((d) => d.ok).map((d) => ({ type: d.type, label: d.label || d.type, location: d.location })),
     });
     report.downloaded.push({
       name: entry.name,

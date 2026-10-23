@@ -124,13 +124,9 @@ async function collectNexusVersions(config) {
   );
   if (!dest) throw new Error("No enabled Nexus destination to audit.");
 
-  const baseUrl = nexus.resolveBaseUrl(dest);
+  const { baseUrl, auth } = nexus.resolveNexusConnection(dest);
   if (!baseUrl) throw new Error("Nexus base URL not configured (NEXUS_URL).");
   if (!dest.repo) throw new Error('Nexus destination is missing "repo".');
-
-  const username = process.env.NEXUS_USERNAME || "";
-  const password = process.env.NEXUS_PASSWORD || "";
-  const auth = username ? `${username}:${password}` : null;
 
   // Map each configured app's Nexus folder -> its config metadata, so we can
   // join Nexus contents back to id/name/swid.

@@ -30,9 +30,37 @@ const logger = require("../logger");
  *     "layout": "${prefix}/${app}/${version}/${file}" }  // optional
  */
 
+/**
+ * Resolve the connection details (base URL + credentials) for ONE Nexus
+ * destination. Each credential/URL field can be sourced from a PER-DESTINATION
+ * environment variable named by the dest (`urlEnv`/`usernameEnv`/`passwordEnv`),
+ * falling back to the GLOBAL NEXUS_URL/NEXUS_USERNAME/NEXUS_PASSWORD. This lets
+ * two nexus destinations point at independent environments while a destination
+ * with NO *Env fields behaves EXACTLY as before (global vars, then dest.baseUrl).
+ *
+ * @param {object} dest  nexus destination config
+ * @returns {{ baseUrl: string, auth: string|null, username: string }}
+ */
+function resolveNexusConnection(dest = {}) {
+  // Return the per-dest env var ONLY when the dest named that *Env field AND the
+  // value is non-empty; otherwise fall back to the global var's value.
+  const pick = (envName, globalName) => {
+    if (envName && process.env[envName]) return process.env[envName];
+    return process.env[globalName];
+  };
+
+  const rawUrl = pick(dest.urlEnv, "NEXUS_URL") || dest.baseUrl || "";
+  const baseUrl = rawUrl.trim().replace(/\/+$/, ""); // strip trailing slashes
+
+  const username = pick(dest.usernameEnv, "NEXUS_USERNAME") || "";
+  const password = pick(dest.passwordEnv, "NEXUS_PASSWORD") || "";
+  const auth = username ? `${username}:${password}` : null;
+
+  return { baseUrl, auth, username };
+}
+
 function resolveBaseUrl(dest) {
-  const base = (process.env.NEXUS_URL || dest.baseUrl || "").trim();
-  return base.replace(/\/+$/, ""); // strip trailing slashes
+  return resolveNexusConnection(dest).baseUrl;
 }
 
 function buildObjectPath(dest, artifact) {
@@ -306,13 +334,9 @@ async function purgeOldVersions(dest, overrides = null) {
   const { parseDuration } = require("../template");
   const { compareSemver } = require("../sources/json-feed");
 
-  const baseUrl = resolveBaseUrl(dest);
+  const { baseUrl, auth } = resolveNexusConnection(dest);
   if (!baseUrl) throw new Error("Nexus retention: no base URL (set NEXUS_URL or dest.baseUrl).");
   if (!dest.repo) throw new Error('Nexus retention: "repo" is required.');
-
-  const username = process.env.NEXUS_USERNAME || "";
-  const password = process.env.NEXUS_PASSWORD || "";
-  const auth = username ? `${username}:${password}` : null;
 
   // Call via module.exports so tests/probes can stub the network listing.
   const components = await module.exports.listComponents(baseUrl, dest.repo, auth);
@@ -456,7 +480,7 @@ async function purgeOldVersions(dest, overrides = null) {
  * @returns {Promise<{ok:boolean, location:string, link:string|null}>}
  */
 async function deliver(dest, artifact) {
-  const baseUrl = resolveBaseUrl(dest);
+  const { baseUrl, auth } = resolveNexusConnection(dest);
   if (!baseUrl) {
     throw new Error(
       "Nexus destination: no base URL. Set NEXUS_URL env var or dest.baseUrl."
@@ -469,9 +493,6 @@ async function deliver(dest, artifact) {
   const objectPath = buildObjectPath(dest, artifact);
   const targetUrl = `${baseUrl}/repository/${dest.repo}/${objectPath}`;
 
-  const username = process.env.NEXUS_USERNAME || "";
-  const password = process.env.NEXUS_PASSWORD || "";
-  const auth = username ? `${username}:${password}` : null;
   if (!auth) {
     logger.warn(
       "Nexus destination: NEXUS_USERNAME/NEXUS_PASSWORD not set — attempting anonymous upload (will fail if the repo requires auth)."
@@ -487,6 +508,7 @@ module.exports = {
   deliver,
   buildObjectPath,
   resolveBaseUrl,
+  resolveNexusConnection,
   putFile,
   purgeOldVersions,
   buildRetentionOverrides,

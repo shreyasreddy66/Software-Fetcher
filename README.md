@@ -217,6 +217,7 @@ software/<app>/<version>/**.
 | --- | --- | --- |
 | `NPM_TOKEN` | always (install) | pull the private `@Enterprise-GIS/spocc-check` package |
 | `NEXUS_URL` / `NEXUS_USERNAME` / `NEXUS_PASSWORD` | only for the Nexus path | upload destination credentials |
+| `NEXUS2_URL` / `NEXUS2_USERNAME` / `NEXUS2_PASSWORD` | only for the optional second Nexus | second environment's base URL + credentials |
 | `SPOCC_SIMULATED` | leave unset locally | defaults to the simulated audit (canned data) |
 | `SPOCC_API_TOKEN` | only for a **live** audit (SBU/GitLab) | authenticates to the real SPOCC API |
 
@@ -354,6 +355,7 @@ into the image.
 | `DOWNLOAD_DIR` | Override the download folder (defaults to the mounted `downloads` volume). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `ALERT_EMAIL_TO`, `ALERT_EMAIL_FROM` | Email the run summary (see [Email summary](#email-summary)). |
 | `NEXUS_URL`, `NEXUS_USERNAME`, `NEXUS_PASSWORD` | Publish installers to **your** Nexus (also enable the `nexus` destination in `config/software.json`). |
+| `NEXUS2_URL`, `NEXUS2_USERNAME`, `NEXUS2_PASSWORD` | Publish to an optional **second** Nexus (also enable the `nexus-env2` destination). Deliveries and uploads fan out to every enabled environment. |
 
 To change **which software** is tracked or the **destinations**, edit
 `packages/fetcher/config/software.json` and rebuild (`docker compose up -d --build`),
@@ -560,6 +562,10 @@ https://<nexus>/repository/software-installers/software/notepad++/8.9.8/npp.8.9.
 - `prefix` — top-level folder inside the repo (default `software`)
 - `layout` — path template; vars: `${prefix}` `${app}` (the entry `id`)
   `${version}` `${file}` (the asset filename)
+- `label` — optional display name for the destination (defaults to
+  `nexus:<repo>`); used to tell environments apart in logs and the Upload page
+- `urlEnv` / `usernameEnv` / `passwordEnv` — optional names of the env vars this
+  destination reads for its base URL and credentials
 
 Base URL and credentials come from **environment variables** so no secrets live
 in the repo:
@@ -569,6 +575,15 @@ in the repo:
 | `NEXUS_URL`      | Base URL, e.g. `https://nexus.example.com`          |
 | `NEXUS_USERNAME` | Repo user with write access                         |
 | `NEXUS_PASSWORD` | Password or token                                   |
+| `NEXUS2_URL`      | Base URL for the optional second environment       |
+| `NEXUS2_USERNAME` | Second environment's repo user                     |
+| `NEXUS2_PASSWORD` | Second environment's password or token             |
+
+Each destination resolves its base URL and credentials through its own
+`urlEnv`/`usernameEnv`/`passwordEnv` names, **falling back to the global
+`NEXUS_URL`/`NEXUS_USERNAME`/`NEXUS_PASSWORD`** when a name is unset or its value
+is empty. A destination with no `*Env` fields therefore behaves exactly as
+before (global vars, then `baseUrl`).
 
 Set up on the Nexus side: create a **raw (hosted)** repository (e.g.
 `software-installers`) and a user/role with create/update on it. Then set
@@ -576,6 +591,16 @@ Set up on the Nexus side: create a **raw (hosted)** repository (e.g.
 upload returns HTTP 201; the status report shows the resulting URLs. When the
 Nexus destination succeeds, the dashboard's **Location** column links straight
 to the Nexus browse folder for each app (instead of the local folder path).
+
+**Two Nexus environments.** You can enable more than one `nexus` destination at
+once; every enabled installer delivery **and** every dashboard upload fans out
+to each one independently (a failure to one environment does not stop the
+others). The shipped `config/software.json` already includes a second,
+disabled destination labelled `nexus-env2` that reads `NEXUS2_URL`,
+`NEXUS2_USERNAME`, and `NEXUS2_PASSWORD`. To use it, set its `enabled: true`,
+point its `repo` at the second environment's repository, and export the three
+`NEXUS2_*` vars. Leaving it disabled keeps single-environment behavior exactly
+as before.
 
 #### Test it locally with a Nexus container (optional)
 
@@ -623,6 +648,11 @@ in one place.
 `NEXUS_USERNAME`, and `NEXUS_PASSWORD` and enable the `nexus` destination in
 `config/software.json`. If Nexus isn't configured, the page shows a notice and
 the dropzone is disabled (there's nowhere to upload to).
+
+When more than one `nexus` destination is enabled (see **Two Nexus
+environments** above), a hand-upload fans out to **every** enabled environment
+and the page reports the per-environment result (uploaded / already exists /
+failed) for each one; a failure to one environment does not block the others.
 
 **Steps:**
 

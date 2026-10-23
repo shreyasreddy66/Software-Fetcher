@@ -293,44 +293,49 @@ function nexusBrowseUrl(rawUrl) {
 }
 
 /**
- * Resolve the currently enabled Nexus destination from config, or null if none
- * is enabled. Used by the upload endpoints to find repo/prefix/layout.
+ * Resolve EVERY enabled Nexus destination from config as an environment list.
+ * Each entry carries its own resolved connection (per-destination env vars,
+ * falling back to the global NEXUS_* — see nexus.resolveNexusConnection) and an
+ * `available` flag: a destination with no resolvable base URL is kept in the
+ * list but marked unavailable with a reason, so the UI can report it distinctly.
+ *
+ * @returns {Array<{dest,label,baseUrl,auth,available,reason}>}
  */
-function enabledNexusDest() {
+function enabledNexusDests() {
   const config = fetcher.loadConfig();
-  return (
-    (config.destinations || []).find(
-      (d) => d.type === "nexus" && d.enabled !== false
-    ) || null
-  );
+  return (config.destinations || [])
+    .filter((d) => d.type === "nexus" && d.enabled !== false)
+    .map((dest) => {
+      const { baseUrl, auth } = nexus.resolveNexusConnection(dest);
+      const label = dest.label || `nexus:${dest.repo || "?"}`;
+      const available = !!baseUrl;
+      return {
+        dest,
+        label,
+        baseUrl,
+        auth,
+        available,
+        reason: available
+          ? null
+          : "NEXUS URL not configured (set its urlEnv/NEXUS_URL)",
+      };
+    });
 }
 
 /**
- * Return the Nexus connection context for uploads, or an { error, code } object
- * if Nexus isn't usable (destination disabled, or NEXUS_URL unset). On success
- * returns { dest, baseUrl, auth }.
+ * Guard for the upload endpoints: returns an { error, code } object when NO
+ * nexus environment is usable (none enabled, or every one is unavailable),
+ * otherwise null. The 503 message matches the historical single-env wording.
  */
-function nexusUploadContext() {
-  const dest = enabledNexusDest();
-  if (!dest) {
+function nexusUploadGuard(envs) {
+  if (!envs.length || !envs.some((e) => e.available)) {
     return {
       error:
-        "Nexus is not configured. Enable the nexus destination in config/software.json and set NEXUS_URL, NEXUS_USERNAME, NEXUS_PASSWORD.",
+        "Nexus is not configured. Enable a nexus destination in config/software.json and set NEXUS_URL, NEXUS_USERNAME, NEXUS_PASSWORD.",
       code: 503,
     };
   }
-  const baseUrl = nexus.resolveBaseUrl(dest);
-  if (!baseUrl) {
-    return {
-      error:
-        "Nexus is not configured. Set the NEXUS_URL environment variable (and NEXUS_USERNAME / NEXUS_PASSWORD).",
-      code: 503,
-    };
-  }
-  const username = process.env.NEXUS_USERNAME || "";
-  const password = process.env.NEXUS_PASSWORD || "";
-  const auth = username ? `${username}:${password}` : null;
-  return { dest, baseUrl, auth };
+  return null;
 }
 
 /**
@@ -815,9 +820,11 @@ function serve(port = 8787, host = "127.0.0.1") {
       }
 
       // Check whether a file already exists in Nexus (HEAD). Body: { app, filename }.
+      // Fans out across every enabled nexus environment and reports each one.
       if (req.url.split("?")[0] === "/api/nexus-check" && req.method === "POST") {
-        const ctx = nexusUploadContext();
-        if (ctx.error) return sendJson(res, ctx.code, { error: ctx.error });
+        const envs = enabledNexusDests();
+        const guard = nexusUploadGuard(envs);
+        if (guard) return sendJson(res, guard.code, { error: guard.error });
         readJsonBody(req)
           .then(async (body) => {
             const appFolder = resolveConfiguredApp(body.app);
@@ -829,22 +836,44 @@ function serve(port = 8787, host = "127.0.0.1") {
             if (!safeApp || !safeName) {
               return sendJson(res, 400, { error: "Invalid app or filename." });
             }
-            const url = uploadTargetUrl(ctx.baseUrl, ctx.dest, safeApp, safeName);
-            try {
-              const { exists } = await nexusHead(url, ctx.auth);
-              return sendJson(res, 200, { exists, url });
-            } catch (err) {
-              return sendJson(res, 502, { error: `Nexus check failed: ${err.message}` });
+            const environments = [];
+            for (const env of envs) {
+              if (!env.available) {
+                environments.push({
+                  label: env.label,
+                  url: null,
+                  exists: false,
+                  available: false,
+                  reason: env.reason,
+                });
+                continue;
+              }
+              const url = uploadTargetUrl(env.baseUrl, env.dest, safeApp, safeName);
+              try {
+                const { exists } = await nexusHead(url, env.auth);
+                environments.push({ label: env.label, url, exists, available: true, reason: null });
+              } catch (err) {
+                environments.push({
+                  label: env.label,
+                  url,
+                  exists: false,
+                  available: true,
+                  reason: `check failed: ${err.message}`,
+                });
+              }
             }
+            return sendJson(res, 200, { environments });
           })
           .catch((err) => sendJson(res, 400, { error: err.message }));
         return;
       }
 
-      // Multipart file upload, streamed through a temp file to Nexus.
+      // Multipart file upload, streamed through a temp file, then fanned out to
+      // every enabled Nexus environment (the staged temp file is PUT to each).
       if (req.url.split("?")[0] === "/api/dropzone-upload" && req.method === "POST") {
-        const ctx = nexusUploadContext();
-        if (ctx.error) return sendJson(res, ctx.code, { error: ctx.error });
+        const envs = enabledNexusDests();
+        const guard = nexusUploadGuard(envs);
+        if (guard) return sendJson(res, guard.code, { error: guard.error });
 
         const contentType = req.headers["content-type"] || "";
         const m = contentType.match(/boundary=(?:"([^"]+)"|([^;]+))/i);
@@ -877,22 +906,44 @@ function serve(port = 8787, host = "127.0.0.1") {
 
             const overwriteParam = new URLSearchParams(req.url.split("?")[1] || "").get("overwrite");
             const overwrite = overwriteParam === "1" || overwriteParam === "true";
-            const url = uploadTargetUrl(ctx.baseUrl, ctx.dest, safeApp, safeName);
 
-            if (!overwrite) {
+            // Upload to EVERY available environment independently: one failing
+            // env must not abort the others, so each is wrapped in try/catch.
+            // The same staged temp file is re-streamed per env (putFile opens
+            // its own read stream), so there is no re-buffering.
+            const environments = [];
+            for (const env of envs) {
+              if (!env.available) {
+                environments.push({ label: env.label, url: null, status: "failed", error: env.reason });
+                continue;
+              }
+              const url = uploadTargetUrl(env.baseUrl, env.dest, safeApp, safeName);
               try {
-                const { exists } = await nexusHead(url, ctx.auth);
-                if (exists) {
-                  return sendJson(res, 200, { ok: true, skipped: true, exists: true, url, filename: safeName });
+                if (!overwrite) {
+                  try {
+                    const { exists } = await nexusHead(url, env.auth);
+                    if (exists) {
+                      environments.push({ label: env.label, url, status: "exists" });
+                      continue;
+                    }
+                  } catch (_) {
+                    // HEAD failed (e.g. method not allowed) — fall through and PUT.
+                  }
                 }
-              } catch (_) {
-                // HEAD failed (e.g. method not allowed) — fall through and PUT.
+                await nexus.putFile(url, filePath, env.auth);
+                logger.info(`Dashboard: uploaded ${safeName} to [${env.label}] (${safeApp}).`);
+                environments.push({ label: env.label, url, status: "uploaded" });
+              } catch (err) {
+                logger.error(`Dashboard upload to [${env.label}] failed: ${err.message}`);
+                environments.push({ label: env.label, url, status: "failed", error: err.message });
               }
             }
 
-            await nexus.putFile(url, filePath, ctx.auth);
-            logger.info(`Dashboard: uploaded ${safeName} to Nexus (${safeApp}).`);
-            return sendJson(res, 200, { ok: true, url, filename: safeName });
+            // ok when at least one environment accepted the file (uploaded or
+            // already present) and none-fatal: a per-env failure still lets the
+            // others count. Only an all-failed result reports ok:false.
+            const ok = environments.some((e) => e.status === "uploaded" || e.status === "exists");
+            return sendJson(res, 200, { ok, filename: safeName, environments });
           })
           .catch((err) => {
             logger.error(`Dashboard upload failed: ${err.message}`);

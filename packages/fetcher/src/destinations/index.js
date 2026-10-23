@@ -10,6 +10,18 @@ const HANDLERS = {
 };
 
 /**
+ * A distinct, human-readable label for a destination so two nexus environments
+ * are reported separately. Prefers an explicit `dest.label`, else derives one
+ * from the type (`nexus:<repo>` / `folder`).
+ */
+function labelOf(dest) {
+  if (dest && typeof dest.label === "string" && dest.label.trim()) {
+    return dest.label.trim();
+  }
+  return dest && dest.type === "nexus" ? `nexus:${(dest && dest.repo) || "?"}` : "folder";
+}
+
+/**
  * Default destinations when none are configured: a single local folder
  * (preserves the original behaviour + DOWNLOAD_DIR override).
  */
@@ -34,19 +46,20 @@ async function deliverAll(config, artifact) {
 
   for (const dest of dests) {
     if (dest.enabled === false) continue;
+    const label = labelOf(dest);
     const handler = HANDLERS[dest.type];
     if (!handler) {
       logger.error(`Unknown destination type "${dest.type}". Skipping.`);
-      results.push({ type: dest.type, ok: false, error: "unknown destination type" });
+      results.push({ type: dest.type, label, ok: false, error: "unknown destination type" });
       continue;
     }
     try {
       const r = await handler.deliver(dest, artifact);
-      logger.success(`Delivered ${artifact.assetName} -> [${dest.type}] ${r.location}`);
-      results.push({ type: dest.type, ok: true, location: r.location, link: r.link });
+      logger.success(`Delivered ${artifact.assetName} -> [${label}] ${r.location}`);
+      results.push({ type: dest.type, label, ok: true, location: r.location, link: r.link });
     } catch (err) {
-      logger.error(`Delivery to [${dest.type}] failed for ${artifact.assetName}: ${err.message}`);
-      results.push({ type: dest.type, ok: false, error: err.message });
+      logger.error(`Delivery to [${label}] failed for ${artifact.assetName}: ${err.message}`);
+      results.push({ type: dest.type, label, ok: false, error: err.message });
     }
   }
 
@@ -59,7 +72,7 @@ async function deliverAll(config, artifact) {
 function describe(config) {
   return getDestinations(config)
     .filter((d) => d.enabled !== false)
-    .map((d) => (d.type === "nexus" ? `nexus:${d.repo || "?"}` : `folder`))
+    .map((d) => labelOf(d))
     .join(", ");
 }
 
@@ -85,13 +98,13 @@ async function purgeRetention(config, { force = false } = {}) {
 
     try {
       const summary = await nexus.purgeOldVersions(dest, overrides);
-      results.push({ repo: dest.repo, ok: true, ...summary });
+      results.push({ repo: dest.repo, label: labelOf(dest), ok: true, ...summary });
     } catch (err) {
       logger.error(`Nexus retention on "${dest.repo}" failed: ${err.message}`);
-      results.push({ repo: dest.repo, ok: false, error: err.message });
+      results.push({ repo: dest.repo, label: labelOf(dest), ok: false, error: err.message });
     }
   }
   return results;
 }
 
-module.exports = { deliverAll, getDestinations, describe, purgeRetention };
+module.exports = { deliverAll, getDestinations, describe, purgeRetention, labelOf };
