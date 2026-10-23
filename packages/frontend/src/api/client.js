@@ -127,7 +127,13 @@ export function getApps(options) {
 }
 
 // POST to check whether a file already exists in Nexus. Body: { app, filename }.
-// Returns { exists: boolean, url }.
+// Returns the per-environment shape (one entry per enabled nexus destination):
+//   { environments: [{ label, url, exists, available, reason }] }
+//   - available:true entries carry url + exists; reason is null unless the HEAD
+//     itself failed (then exists:false, available:true, reason:'check failed: …').
+//   - available:false entries have url:null, exists:false and a reason string.
+// The legacy single-result shape { exists, url } may still be tolerated by
+// callers for safety, but the server now returns `environments`.
 export function checkNexusFile({ app, filename, ...options } = {}) {
   return requestJson('/api/nexus-check', {
     ...options,
@@ -138,9 +144,14 @@ export function checkNexusFile({ app, filename, ...options } = {}) {
 
 // POST a file to Nexus as multipart/form-data. Can't reuse requestJson because
 // the body is a FormData (fetch sets the multipart boundary itself). Pass
-// { overwrite: true } to PUT even when the file already exists. Returns
-// { ok, url, filename } (with skipped/exists when a non-overwrite upload hit an
-// existing file).
+// { overwrite: true } to PUT even when the file already exists. Returns the
+// per-environment shape (one entry per enabled nexus destination):
+//   { ok, filename, environments: [{ label, url, status: 'uploaded'|'exists'|'failed', error? }] }
+//   - ok === true when >=1 env is 'uploaded' or 'exists'; a single-env failure
+//     no longer aborts the others, and all-failed => ok:false.
+// The legacy single-result shapes ({ ok, url, filename } and
+// { ok, skipped, exists, url, filename }) may still be tolerated by callers for
+// safety, but the server now returns `environments`.
 export async function uploadToNexus({ app, file, overwrite = false, signal } = {}) {
   const form = new FormData();
   form.append('app', app);

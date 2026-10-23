@@ -67,6 +67,9 @@ function AppSelect({ apps, value, disabled, onChange }) {
   );
 }
 
+// Map a status + optional error to the chip's icon/tone/text. Works for both an
+// item-level status and a single per-environment status, so one chip and
+// per-environment chips share the exact same visual language.
 function statusVisual(item) {
   switch (item.status) {
     case 'uploading':
@@ -82,12 +85,30 @@ function statusVisual(item) {
   }
 }
 
+// Collapse the per-environment outcomes into a single item-level status so the
+// existing busy/disabled/pending logic keeps working: worst case wins
+// (failed > uploading > pending > exists > uploaded).
+const STATUS_RANK = { failed: 5, uploading: 4, pending: 3, exists: 2, uploaded: 1 };
+function worstStatus(environments) {
+  if (!environments || environments.length === 0) return 'pending';
+  let worst = environments[0].status || 'pending';
+  for (const env of environments) {
+    const s = env.status || 'pending';
+    if ((STATUS_RANK[s] || 0) > (STATUS_RANK[worst] || 0)) worst = s;
+  }
+  return worst;
+}
+
 export default function UploadPage({ model }) {
   const nexusAvailable = !!model?.nexusRetention?.available;
 
   const [apps, setApps] = useState([]);
   const [appsError, setAppsError] = useState(null);
-  const [items, setItems] = useState([]); // { id, file, app, status, url, error }
+  // { id, file, app, status, url, error, environments: [{ label, status, url, error }] }
+  // `status`/`url`/`error` are item-level (derived from the worst per-env outcome)
+  // so the existing busy/disabled/pending logic keeps working; `environments`
+  // carries the independent per-destination outcomes for the status chips.
+  const [items, setItems] = useState([]);
   const [overwrite, setOverwrite] = useState(false);
   const [batch, setBatch] = useState(null); // { current, total } during Upload All
   const [dragActive, setDragActive] = useState(false);
@@ -133,6 +154,7 @@ export default function UploadPage({ model }) {
           status: 'pending',
           url: null,
           error: null,
+          environments: [],
         })),
       ]);
     }
@@ -204,36 +226,85 @@ export default function UploadPage({ model }) {
     setItems((current) => current.map((it) => (it.id === id ? { ...it, ...patch } : it)));
   }, []);
 
+  // Write the per-environment outcomes onto an item and derive its item-level
+  // status/url/error from the worst per-env outcome. The item-level url/error
+  // come from the environment that defines the derived status so a single-env
+  // row behaves exactly as before.
+  const setItemEnvironments = useCallback(
+    (id, environments) => {
+      const status = worstStatus(environments);
+      const driver = environments.find((env) => (env.status || 'pending') === status) || environments[0] || {};
+      patchItem(id, {
+        environments,
+        status,
+        url: driver.url ?? null,
+        error: driver.error ?? null,
+      });
+    },
+    [patchItem],
+  );
+
+  // Map a check/upload response into a per-environment array. Falls back to the
+  // legacy single-result shape so an older backend still renders one chip.
+  const toCheckEnvironments = useCallback((check) => {
+    if (Array.isArray(check?.environments)) {
+      return check.environments
+        .filter((env) => env.available !== false && env.exists)
+        .map((env) => ({ label: env.label, status: 'exists', url: env.url ?? null, error: null }));
+    }
+    return check?.exists ? [{ label: null, status: 'exists', url: check.url ?? null, error: null }] : [];
+  }, []);
+
+  const toUploadEnvironments = useCallback((result) => {
+    if (Array.isArray(result?.environments)) {
+      return result.environments.map((env) => ({
+        label: env.label,
+        status: env.status || (env.error ? 'failed' : 'uploaded'),
+        url: env.url ?? null,
+        error: env.error ?? null,
+      }));
+    }
+    // Legacy single-result shape.
+    if (result?.skipped && result?.exists) {
+      return [{ label: null, status: 'exists', url: result.url ?? null, error: null }];
+    }
+    return [{ label: null, status: 'uploaded', url: result?.url ?? null, error: null }];
+  }, []);
+
   // Upload a single staged item. Returns a result tag used for the batch
-  // summary: 'uploaded' | 'exists' | 'failed'.
+  // summary: 'uploaded' | 'exists' | 'failed' (worst-case across environments).
   const uploadOne = useCallback(
     async (item) => {
       if (!item.app) {
-        patchItem(item.id, { status: 'failed', error: 'Pick a destination app first.' });
+        patchItem(item.id, { status: 'failed', error: 'Pick a destination app first.', environments: [] });
         return 'failed';
       }
       patchItem(item.id, { status: 'uploading', error: null });
       try {
         if (!overwrite) {
           const check = await checkNexusFile({ app: item.app, filename: item.file.name });
-          if (check.exists) {
-            patchItem(item.id, { status: 'exists', url: check.url });
-            return 'exists';
+          const existing = toCheckEnvironments(check);
+          // When every available environment already has the file, nothing to
+          // upload — report per-env 'exists' and stop (matches today for 1 env).
+          const hasEnvArray = Array.isArray(check?.environments);
+          const availableCount = hasEnvArray
+            ? check.environments.filter((env) => env.available !== false).length
+            : 1;
+          if (existing.length > 0 && existing.length === availableCount) {
+            setItemEnvironments(item.id, existing);
+            return worstStatus(existing);
           }
         }
         const result = await uploadToNexus({ app: item.app, file: item.file, overwrite });
-        if (result.skipped && result.exists) {
-          patchItem(item.id, { status: 'exists', url: result.url });
-          return 'exists';
-        }
-        patchItem(item.id, { status: 'uploaded', url: result.url });
-        return 'uploaded';
+        const environments = toUploadEnvironments(result);
+        setItemEnvironments(item.id, environments);
+        return worstStatus(environments);
       } catch (err) {
-        patchItem(item.id, { status: 'failed', error: err.message });
+        patchItem(item.id, { status: 'failed', error: err.message, environments: [] });
         return 'failed';
       }
     },
-    [overwrite, patchItem],
+    [overwrite, patchItem, setItemEnvironments, toCheckEnvironments, toUploadEnvironments],
   );
 
   const uploadAll = useCallback(async () => {
@@ -249,7 +320,7 @@ export default function UploadPage({ model }) {
       const latest = itemsRef.current.find((it) => it.id === queue[i]);
       if (!latest) continue;
       const tag = await uploadOne(latest);
-      totals[tag] += 1;
+      if (tag in totals) totals[tag] += 1;
     }
     setBatch(null);
     setSummary({
@@ -400,20 +471,52 @@ export default function UploadPage({ model }) {
                     />
                   </div>
 
-                  <div className={`upload-row__status upload-row__status--${visual.tone}`}>
-                    {item.status === 'uploading' ? (
-                      <calcite-loader inline label="Uploading" />
-                    ) : (
-                      visual.icon && <calcite-icon icon={visual.icon} scale="s" />
-                    )}
-                    {item.url && done ? (
-                      <a href={item.url} target="_blank" rel="noreferrer">
-                        {visual.text}
-                      </a>
-                    ) : (
-                      <span title={item.error || visual.text}>{visual.text}</span>
-                    )}
-                  </div>
+                  {item.environments && item.environments.length > 1 ? (
+                    // Multiple nexus environments: one chip per environment,
+                    // reusing the exact same statusVisual()/tone classes and the
+                    // <a href> link pattern, each labeled with its env label.
+                    <div style={{ display: 'flex', flexDirection: 'column', gap: '4px', minWidth: 0 }}>
+                      {item.environments.map((env, i) => {
+                        const envVisual = statusVisual(env);
+                        const envDone = env.status === 'uploaded' || env.status === 'exists';
+                        const envLabel = env.label || `env ${i + 1}`;
+                        const text = `${envLabel}: ${envVisual.text}`;
+                        return (
+                          <div
+                            key={env.label || i}
+                            className={`upload-row__status upload-row__status--${envVisual.tone}`}
+                          >
+                            {envVisual.icon && <calcite-icon icon={envVisual.icon} scale="s" />}
+                            {env.url && envDone ? (
+                              <a href={env.url} target="_blank" rel="noreferrer" title={text}>
+                                {text}
+                              </a>
+                            ) : (
+                              <span title={env.error || text}>{text}</span>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    // Zero or one environment: render exactly as today — a single
+                    // chip driven by the item-level status (uploading/pending or
+                    // the lone environment's outcome).
+                    <div className={`upload-row__status upload-row__status--${visual.tone}`}>
+                      {item.status === 'uploading' ? (
+                        <calcite-loader inline label="Uploading" />
+                      ) : (
+                        visual.icon && <calcite-icon icon={visual.icon} scale="s" />
+                      )}
+                      {item.url && done ? (
+                        <a href={item.url} target="_blank" rel="noreferrer">
+                          {visual.text}
+                        </a>
+                      ) : (
+                        <span title={item.error || visual.text}>{visual.text}</span>
+                      )}
+                    </div>
+                  )}
 
                   <div className="upload-row__actions">
                     <calcite-button
