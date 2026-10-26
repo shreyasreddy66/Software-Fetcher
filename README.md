@@ -595,12 +595,80 @@ to the Nexus browse folder for each app (instead of the local folder path).
 **Two Nexus environments.** You can enable more than one `nexus` destination at
 once; every enabled installer delivery **and** every dashboard upload fans out
 to each one independently (a failure to one environment does not stop the
-others). The shipped `config/software.json` already includes a second,
-disabled destination labelled `nexus-env2` that reads `NEXUS2_URL`,
-`NEXUS2_USERNAME`, and `NEXUS2_PASSWORD`. To use it, set its `enabled: true`,
-point its `repo` at the second environment's repository, and export the three
-`NEXUS2_*` vars. Leaving it disabled keeps single-environment behavior exactly
-as before.
+others). Each destination reads its **own** URL and credentials via the env-var
+names in its `urlEnv`/`usernameEnv`/`passwordEnv` fields, so the two
+environments can live on different servers with different logins.
+
+##### Setting up a second Nexus delivery destination (step by step)
+
+The shipped `config/software.json` already contains a second, **disabled**
+`nexus` destination labelled `nexus-env2` that reads `NEXUS2_URL`,
+`NEXUS2_USERNAME`, and `NEXUS2_PASSWORD`. To deliver to two environments:
+
+1. **Prepare the second Nexus.** On the second server, create a **raw (hosted)**
+   repository and a user/role with create/update permission on it (same as the
+   first environment). Note its base URL and repository name.
+
+2. **Enable and point the second destination.** In `config/software.json`, find
+   the `nexus-env2` destination in the `destinations` array and set:
+   - `"enabled": true`
+   - `"repo"` to the second environment's repository name
+   - (optional) adjust its `prefix`/`layout` if you want a different object path
+   Leave its `urlEnv`/`usernameEnv`/`passwordEnv` as the `NEXUS2_*` names (or
+   change them to whatever env-var names you prefer).
+
+   ```json
+   {
+     "type": "nexus",
+     "enabled": true,
+     "label": "nexus-env2",
+     "repo": "your-second-repo",
+     "prefix": "software",
+     "layout": "${prefix}/${app}/${version}/${file}",
+     "urlEnv": "NEXUS2_URL",
+     "usernameEnv": "NEXUS2_USERNAME",
+     "passwordEnv": "NEXUS2_PASSWORD"
+   }
+   ```
+
+   Keep the first `nexus` destination enabled too (it reads `NEXUS_URL` /
+   `NEXUS_USERNAME` / `NEXUS_PASSWORD` by default). Both being enabled is what
+   makes delivery fan out to both.
+
+3. **Export both credential sets.** Each environment gets its own three vars:
+
+   ```powershell
+   # Environment 1 (existing)
+   $env:NEXUS_URL  = "https://nexus1.example.com"
+   $env:NEXUS_USERNAME = "deployer1"
+   $env:NEXUS_PASSWORD = "<token-or-password-1>"
+   # Environment 2 (new)
+   $env:NEXUS2_URL = "https://nexus2.example.com"
+   $env:NEXUS2_USERNAME = "deployer2"
+   $env:NEXUS2_PASSWORD = "<token-or-password-2>"
+   ```
+
+   In Docker, add the `NEXUS2_*` vars under `environment:` in
+   `docker-compose.yml` (or `-e KEY=value` with `docker run`), alongside the
+   `NEXUS_*` vars.
+
+4. **Verify.** Run a fetch cycle (`npm run check`) or a dashboard drag-and-drop
+   upload. Each delivered file now logs **two** lines — one per environment,
+   each tagged with its destination label and target URL, e.g.:
+
+   ```
+   Delivered AWSCLIV2_2.38.5.msi -> [nexus:<repo1>] https://nexus1.example.com/repository/<repo1>/software/aws-cli/2.38.5/AWSCLIV2_2.38.5.msi
+   Delivered AWSCLIV2_2.38.5.msi -> [nexus-env2]    https://nexus2.example.com/repository/your-second-repo/software/aws-cli/2.38.5/AWSCLIV2_2.38.5.msi
+   ```
+
+   On the dashboard Upload page, each file shows a per-environment result chip.
+
+> **Notes.** A destination with no `*Env` fields falls back to the global
+> `NEXUS_URL`/`NEXUS_USERNAME`/`NEXUS_PASSWORD`, so an existing single-Nexus
+> setup behaves exactly as before. If one environment is unreachable or its
+> credentials are missing, the other still receives the upload — per-environment
+> success and failure are reported independently. To go back to one
+> environment, set the second destination's `"enabled": false`.
 
 #### Test it locally with a Nexus container (optional)
 
