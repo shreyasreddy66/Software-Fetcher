@@ -690,6 +690,13 @@ select,
   gap: 6px;
   font-weight: 600;
 }
+/* Space out multiple links (e.g. Info + Patch) sitting side by side. */
+.link-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
 .refresh-icon--spinning {
   animation: refresh-spin 650ms linear infinite;
 }

@@ -208,7 +208,7 @@ function ActionCell({ row }) {
   // detect
   if (row.latestPatch) {
     return (
-      <div className="cell-detail">
+      <div className="cell-detail link-group">
         <LinkCell url={row.link} label="Info" icon="launch" />
         {row.latestPatch.fileUrl && (
           <LinkCell url={row.latestPatch.fileUrl} label="Patch" icon="download" />
@@ -218,7 +218,7 @@ function ActionCell({ row }) {
   }
   if (row.versionSource === 'patch-fallback' && row.patchFallback) {
     return (
-      <div className="cell-detail">
+      <div className="cell-detail link-group">
         <LinkCell url={row.link} label="Info" icon="launch" />
         {row.patchFallback.fileUrl && (
           <LinkCell url={row.patchFallback.fileUrl} label="Patch" icon="download" />
@@ -463,7 +463,7 @@ function SoftwarePage({ rows }) {
                             )}
                           </td>
                           <td>
-                            <div className="cell-detail">
+                            <div className="cell-detail link-group">
                               <LinkCell url={p.url} label="Info" icon="launch" />
                               {p.fileUrl && (
                                 <LinkCell url={p.fileUrl} label="Patch" icon="download" />
