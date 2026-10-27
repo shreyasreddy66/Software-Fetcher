@@ -574,6 +574,15 @@ select,
   color: var(--muted);
   font-size: 11px;
 }
+/* Detection-type tag + "new this week" badge stacked under the app name in the
+   unified Software list. Reuses the existing .status badges; spacing only. */
+.tag-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 4px;
+}
 .repo-icon {
   width: 30px;
   height: 30px;

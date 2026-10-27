@@ -122,90 +122,188 @@ function LinkCell({ url, label = 'Download', icon = 'download' }) {
   );
 }
 
-function Downloaded({ rows }) {
-  if (!rows.length) {
+// Per-kind presentation metadata for the unified Software list. The icons and
+// tones reuse the existing three-page design language (download-to / search /
+// lock) so the detection tag reads the same as the old separate pages.
+const KIND_META = {
+  auto: { label: 'Auto', icon: 'download-to' },
+  detect: { label: 'Detect', icon: 'search' },
+  manual: { label: 'Manual', icon: 'lock' },
+};
+
+// A row counts as "new this week" when its unified last-updated time is within
+// the last 7 days. Drives the green "new" badge in the Software list.
+const NEW_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
+function isNewThisWeek(lastUpdated) {
+  if (!lastUpdated) return false;
+  const t = new Date(lastUpdated).getTime();
+  if (Number.isNaN(t)) return false;
+  return Date.now() - t <= NEW_WINDOW_MS;
+}
+
+// Merge the backend's three arrays (downloaded / detect / manual) into one
+// unified row list. The original per-kind objects are spread onto each row so
+// detect/Esri fields (patchesByProduct, latestPatch, versionSource, …) and
+// manual fields (note, detectable) survive untouched for rendering. Derivation
+// only — no backend change; every field below already exists on the model.
+function buildUnifiedRows(model) {
+  if (!model) return [];
+  const auto = (model.downloaded ?? []).map((item) => ({
+    ...item,
+    kind: 'auto',
+    version: item.fetchedVersion ?? item.latestVersion ?? null,
+    // Last downloaded/fetched, falling back to last-checked only when absent.
+    lastUpdated: item.fetchedAt ?? item.lastCheckedAt ?? null,
+    status: item.updateAvailable ? 'update available' : 'up to date',
+  }));
+  const detect = (model.detect ?? []).map((item) => ({
+    ...item,
+    kind: 'detect',
+    version: item.detectedVersion ?? null,
+    lastUpdated: item.detectedAt ?? item.lastCheckedAt ?? null,
+    status: 'detected',
+    updateAvailable: false,
+  }));
+  const manual = (model.manual ?? []).map((item) => ({
+    ...item,
+    kind: 'manual',
+    source: item.source ?? 'manual',
+    version: item.detectedVersion ?? null,
+    lastUpdated: item.detectedAt ?? item.lastCheckedAt ?? null,
+    status: 'manual',
+    updateAvailable: false,
+  }));
+  return [...auto, ...detect, ...manual];
+}
+
+// Short derived status → StatusBadge visual state. Only "update available"
+// (amber) and "up to date" (green) carry a tone; detect/manual are neutral.
+function statusBadgeState(status) {
+  if (status === 'update available') return 'update';
+  if (status === 'up to date') return 'current';
+  return 'neutral';
+}
+
+// Render the per-kind Action/Link cell for a unified row, preserving every
+// link/datum the three old pages showed (Nexus link OR folder path for auto;
+// Info + direct .msp patch links for detect; "Get it" for manual).
+function ActionCell({ row }) {
+  if (row.kind === 'auto') {
+    if (row.locationType === 'nexus' && row.locationLink) {
+      return <LinkCell url={row.locationLink} label="Nexus" icon="launch" />;
+    }
+    if (row.location) {
+      return (
+        <span className="cell-detail" title={row.location}>
+          {row.location}
+        </span>
+      );
+    }
+    return <span className="quiet-note">—</span>;
+  }
+  if (row.kind === 'manual') {
+    return <LinkCell url={row.link} label="Get it" icon="launch" />;
+  }
+  // detect
+  if (row.latestPatch) {
     return (
-      <EmptyState
-        icon="download-to"
-        title="No auto-downloaded software"
-        description="Entries using github, direct, json-feed, or sourceforge sources appear here."
-      />
+      <div className="cell-detail">
+        <LinkCell url={row.link} label="Info" icon="launch" />
+        {row.latestPatch.fileUrl && (
+          <LinkCell url={row.latestPatch.fileUrl} label="Patch" icon="download" />
+        )}
+      </div>
     );
   }
+  if (row.versionSource === 'patch-fallback' && row.patchFallback) {
+    return (
+      <div className="cell-detail">
+        <LinkCell url={row.link} label="Info" icon="launch" />
+        {row.patchFallback.fileUrl && (
+          <LinkCell url={row.patchFallback.fileUrl} label="Patch" icon="download" />
+        )}
+      </div>
+    );
+  }
+  return <LinkCell url={row.link} />;
+}
 
-  return (
-    <section className="surface">
-      <div className="section-heading">
-        <div>
-          <span className="eyebrow">Fetched installers</span>
-          <h2>Auto-downloaded software</h2>
+// Render the Version cell content per kind. Preserves the detect/Esri version
+// branching (latestPatch / patch-fallback / plain) and the manual "why manual"
+// note, plus the auto update-available chip, so nothing shown today is lost.
+function VersionCell({ row }) {
+  if (row.kind === 'auto') {
+    return (
+      <>
+        <span className="mono">{row.version ?? '—'}</span>
+        {row.updateAvailable && (
+          <div className="cell-detail">
+            <StatusBadge
+              state="update"
+              label={`update: ${row.latestVersion}`}
+              title={`A newer version (${row.latestVersion}) is available`}
+            />
+          </div>
+        )}
+      </>
+    );
+  }
+  if (row.kind === 'manual') {
+    return (
+      <>
+        <span className="mono">{row.version ?? 'unknown'}</span>
+        {row.note && <div className="cell-detail quiet-note">{row.note}</div>}
+        {row.detectable === false && (
+          <div className="cell-detail quiet-note">no version feed</div>
+        )}
+      </>
+    );
+  }
+  // detect
+  if (row.latestPatch) {
+    return (
+      <>
+        <span className="mono">
+          {row.latestPatch.name}
+          {row.latestPatch.qfeId ? ` [${row.latestPatch.qfeId}]` : ''}
+        </span>
+        <div className="cell-detail">
+          {row.latestPatch.releaseDate ? `${row.latestPatch.releaseDate} · ` : ''}
+          {row.versions ?? `${row.patchCount ?? 0} patch(es)`}
         </div>
-        <span className="quiet-note">{rows.length} tracked</span>
-      </div>
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Software</th>
-              <th>Downloaded version</th>
-              <th>Last downloaded</th>
-              <th>Last checked</th>
-              <th>Location</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((item) => (
-              <tr key={item.id} className={item.updateAvailable ? 'row--warning' : undefined}>
-                <td>
-                  <div className="repo-name">
-                    <RepoIcon icon="download-to" />
-                    <div>
-                      <strong>{item.name}</strong>
-                      <small>{item.source}</small>
-                    </div>
-                  </div>
-                </td>
-                <td>
-                  <span className="mono">{item.fetchedVersion ?? '—'}</span>
-                  {item.updateAvailable && (
-                    <div className="cell-detail">
-                      <StatusBadge
-                        state="update"
-                        label={`update: ${item.latestVersion}`}
-                        title={`A newer version (${item.latestVersion}) is available`}
-                      />
-                    </div>
-                  )}
-                </td>
-                <td>
-                  <DateCell value={item.fetchedAt} />
-                </td>
-                <td>
-                  <DateCell value={item.lastCheckedAt} />
-                </td>
-                <td>
-                  {item.locationType === 'nexus' && item.locationLink ? (
-                    <LinkCell url={item.locationLink} label="Nexus" icon="launch" />
-                  ) : item.location ? (
-                    <span className="cell-detail" title={item.location}>
-                      {item.location}
-                    </span>
-                  ) : (
-                    <span className="quiet-note">—</span>
-                  )}
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </section>
+        {row.note && <div className="cell-detail quiet-note">{row.note}</div>}
+      </>
+    );
+  }
+  if (row.versionSource === 'patch-fallback' && row.patchFallback) {
+    return (
+      <>
+        <span className="mono">
+          latest patch: {row.patchFallback.qfeId || row.patchFallback.name}
+          {row.patchFallback.releaseDate ? ` (${row.patchFallback.releaseDate})` : ''}
+        </span>
+        <div className="cell-detail quiet-note">
+          fallback · from patch feed (not a confirmed GA release)
+        </div>
+        {row.note && <div className="cell-detail">{row.note}</div>}
+      </>
+    );
+  }
+  return (
+    <>
+      <span className="mono">{row.version ?? 'unknown'}</span>
+      {row.note && <div className="cell-detail">{row.note}</div>}
+    </>
   );
 }
 
-function Detect({ rows }) {
+// The unified Software list: one sortable/filterable table replacing the old
+// Auto-downloaded / Detect-only / Manual pages. Rows arrive already
+// sorted+filtered from App(). Keeps the SPOCC-style expandable Esri patch row.
+function SoftwarePage({ rows }) {
   // Collapse state for expandable patch-set rows (Esri), mirroring the SPOCC
-  // audit collapsible. Keyed by the detect row id.
+  // audit collapsible. Keyed by the row id.
   const [expanded, setExpanded] = useState(() => new Set());
   const toggle = (key) =>
     setExpanded((current) => {
@@ -219,8 +317,8 @@ function Detect({ rows }) {
     return (
       <EmptyState
         icon="search"
-        title="No detect-only software"
-        description="Scrape sources and detect-mode entries report new versions here without downloading."
+        title="No matching software"
+        description="Try clearing the search box or the type/status filters above."
       />
     );
   }
@@ -229,8 +327,8 @@ function Detect({ rows }) {
     <section className="surface">
       <div className="section-heading">
         <div>
-          <span className="eyebrow">Reported, not downloaded</span>
-          <h2>Detect-only software</h2>
+          <span className="eyebrow">All tracked software</span>
+          <h2>Software</h2>
         </div>
         <span className="quiet-note">{rows.length} tracked</span>
       </div>
@@ -239,235 +337,145 @@ function Detect({ rows }) {
           <thead>
             <tr>
               <th>Software</th>
-              <th>Latest detected</th>
-              <th>Last detected</th>
-              <th>Last checked</th>
-              <th>Download</th>
+              <th>Version</th>
+              <th>Last updated</th>
+              <th>Status</th>
+              <th>Action</th>
             </tr>
           </thead>
           <tbody>
-            {rows.map((item) => {
-              const groups = Array.isArray(item.patchesByProduct)
-                ? item.patchesByProduct
-                : [];
+            {rows.map((row) => {
+              const meta = KIND_META[row.kind] ?? KIND_META.detect;
+              const groups =
+                row.kind === 'detect' && Array.isArray(row.patchesByProduct)
+                  ? row.patchesByProduct
+                  : [];
               const hasGroups = groups.length > 0;
-              const isOpen = expanded.has(item.id);
+              const isOpen = expanded.has(row.id);
+              const fresh = isNewThisWeek(row.lastUpdated);
               return (
-              <Fragment key={item.id}>
-              <tr
-                className={hasGroups ? 'spocc-parent' : undefined}
-                onClick={hasGroups ? () => toggle(item.id) : undefined}
-                aria-expanded={hasGroups ? isOpen : undefined}
-              >
-                <td>
-                  <div className="repo-name">
-                    {hasGroups && (
-                      <calcite-icon
-                        icon={isOpen ? 'chevron-down' : 'chevron-right'}
-                        scale="s"
-                      />
-                    )}
-                    <RepoIcon icon="search" />
-                    <div>
-                      <strong>{item.name}</strong>
-                      <small>{item.source}</small>
-                    </div>
-                  </div>
-                </td>
-                <td>
-                  {item.latestPatch ? (
-                    <>
-                      <span className="mono">
-                        {item.latestPatch.name}
-                        {item.latestPatch.qfeId ? ` [${item.latestPatch.qfeId}]` : ''}
-                      </span>
-                      <div className="cell-detail">
-                        {item.latestPatch.releaseDate ? `${item.latestPatch.releaseDate} · ` : ''}
-                        {item.versions ?? `${item.patchCount ?? 0} patch(es)`}
-                      </div>
-                      {item.note && <div className="cell-detail quiet-note">{item.note}</div>}
-                    </>
-                  ) : item.versionSource === 'patch-fallback' && item.patchFallback ? (
-                    <>
-                      <span className="mono">
-                        latest patch: {item.patchFallback.qfeId || item.patchFallback.name}
-                        {item.patchFallback.releaseDate ? ` (${item.patchFallback.releaseDate})` : ''}
-                      </span>
-                      <div className="cell-detail quiet-note">
-                        fallback · from patch feed (not a confirmed GA release)
-                      </div>
-                      {item.note && <div className="cell-detail">{item.note}</div>}
-                    </>
-                  ) : (
-                    <>
-                      <span className="mono">{item.detectedVersion ?? 'unknown'}</span>
-                      {item.note && <div className="cell-detail">{item.note}</div>}
-                    </>
-                  )}
-                </td>
-                <td>
-                  <DateCell value={item.detectedAt} />
-                </td>
-                <td>
-                  <DateCell value={item.lastCheckedAt} />
-                </td>
-                <td>
-                  {item.latestPatch ? (
-                    <div className="cell-detail">
-                      <LinkCell url={item.link} label="Info" icon="launch" />
-                      {item.latestPatch.fileUrl && (
-                        <LinkCell
-                          url={item.latestPatch.fileUrl}
-                          label="Patch"
-                          icon="download"
-                        />
-                      )}
-                    </div>
-                  ) : item.versionSource === 'patch-fallback' && item.patchFallback ? (
-                    <div className="cell-detail">
-                      <LinkCell url={item.link} label="Info" icon="launch" />
-                      {item.patchFallback.fileUrl && (
-                        <LinkCell
-                          url={item.patchFallback.fileUrl}
-                          label="Patch"
-                          icon="download"
-                        />
-                      )}
-                    </div>
-                  ) : (
-                    <LinkCell url={item.link} />
-                  )}
-                  {hasGroups && (
-                    <div className="cell-detail spocc-expand-hint">
-                      {isOpen ? 'Hide patches' : 'Show patches'}
-                    </div>
-                  )}
-                </td>
-              </tr>
-              {hasGroups &&
-                isOpen &&
-                groups.map((group) => {
-                  const p = group.latestPatch || {};
-                  return (
-                    <tr
-                      key={`${item.id}:${group.product}`}
-                      className="spocc-version-row"
-                    >
-                      <td className="spocc-version-cell">
-                        <strong>{group.product}</strong>
-                        {p.isNew && (
-                          <StatusBadge
-                            state="success"
-                            label="new"
-                            title="Latest patch is new since the last check"
+                <Fragment key={row.id}>
+                  <tr
+                    className={`${hasGroups ? 'spocc-parent' : ''}${
+                      row.updateAvailable ? ' row--warning' : ''
+                    }`.trim() || undefined}
+                    onClick={hasGroups ? () => toggle(row.id) : undefined}
+                    aria-expanded={hasGroups ? isOpen : undefined}
+                  >
+                    <td>
+                      <div className="repo-name">
+                        {hasGroups && (
+                          <calcite-icon
+                            icon={isOpen ? 'chevron-down' : 'chevron-right'}
+                            scale="s"
                           />
                         )}
-                        <div className="cell-detail">
-                          <span className="mono">
-                            {p.name || '—'}
-                            {p.qfeId ? ` [${p.qfeId}]` : ''}
-                          </span>
-                          {p.critical && (
+                        <RepoIcon icon={meta.icon} />
+                        <div>
+                          <strong>{row.name}</strong>
+                          <small>{row.source}</small>
+                          <div className="tag-row">
+                            {/* Detection-type tag: neutral base .status (gray),
+                                reusing the existing badge, not a new palette. */}
+                            <StatusBadge
+                              state="neutral"
+                              label={meta.label}
+                              title={`${meta.label} detection`}
+                            />
+                            {/* "New this week" uses state="current" (green) —
+                                the only success-tone state with CSS today. */}
+                            {fresh && (
+                              <StatusBadge
+                                state="current"
+                                label="new"
+                                title="Updated within the last 7 days"
+                              />
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    </td>
+                    <td>
+                      <VersionCell row={row} />
+                    </td>
+                    <td>
+                      <DateCell value={row.lastUpdated} />
+                      {row.lastCheckedAt && row.lastCheckedAt !== row.lastUpdated && (
+                        <div className="cell-detail" title={formatTime(row.lastCheckedAt)}>
+                          checked {formatRelativeTime(row.lastCheckedAt)}
+                        </div>
+                      )}
+                    </td>
+                    <td>
+                      <StatusBadge
+                        state={statusBadgeState(row.status)}
+                        label={row.status}
+                        title={row.status}
+                      />
+                    </td>
+                    <td>
+                      <ActionCell row={row} />
+                      {hasGroups && (
+                        <div className="cell-detail spocc-expand-hint">
+                          {isOpen ? 'Hide patches' : 'Show patches'}
+                        </div>
+                      )}
+                    </td>
+                  </tr>
+                  {hasGroups &&
+                    isOpen &&
+                    groups.map((group) => {
+                      const p = group.latestPatch || {};
+                      return (
+                        <tr key={`${row.id}:${group.product}`} className="spocc-version-row">
+                          <td className="spocc-version-cell">
+                            <strong>{group.product}</strong>
+                            {p.isNew && (
+                              <StatusBadge
+                                state="success"
+                                label="new"
+                                title="Latest patch is new since the last check"
+                              />
+                            )}
                             <div className="cell-detail">
-                              <StatusBadge state="danger" label="critical" title="Critical patch" />
+                              <span className="mono">
+                                {p.name || '—'}
+                                {p.qfeId ? ` [${p.qfeId}]` : ''}
+                              </span>
+                              {p.critical && (
+                                <div className="cell-detail">
+                                  <StatusBadge
+                                    state="danger"
+                                    label="critical"
+                                    title="Critical patch"
+                                  />
+                                </div>
+                              )}
                             </div>
-                          )}
-                        </div>
-                      </td>
-                      <td>
-                        <span className="mono">{p.version ?? '—'}</span>
-                      </td>
-                      <td>{p.releaseDate || '—'}</td>
-                      <td>
-                        {group.count > 1 && (
-                          <span className="quiet-note">latest of {group.count}</span>
-                        )}
-                      </td>
-                      <td>
-                        <div className="cell-detail">
-                          <LinkCell url={p.url} label="Info" icon="launch" />
-                          {p.fileUrl && (
-                            <LinkCell url={p.fileUrl} label="Patch" icon="download" />
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </Fragment>
+                          </td>
+                          <td>
+                            <span className="mono">{p.version ?? '—'}</span>
+                          </td>
+                          <td>{p.releaseDate || '—'}</td>
+                          <td>
+                            {group.count > 1 && (
+                              <span className="quiet-note">latest of {group.count}</span>
+                            )}
+                          </td>
+                          <td>
+                            <div className="cell-detail">
+                              <LinkCell url={p.url} label="Info" icon="launch" />
+                              {p.fileUrl && (
+                                <LinkCell url={p.fileUrl} label="Patch" icon="download" />
+                              )}
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                </Fragment>
               );
             })}
-          </tbody>
-        </table>
-      </div>
-    </section>
-  );
-}
-
-function Manual({ rows }) {
-  if (!rows.length) {
-    return (
-      <EmptyState
-        icon="lock"
-        title="No manual software"
-        description="Licensed or bot-blocked installers with source: manual appear here."
-      />
-    );
-  }
-
-  return (
-    <section className="surface">
-      <div className="section-heading">
-        <div>
-          <span className="eyebrow">Can't auto-download</span>
-          <h2>Manual software</h2>
-        </div>
-        <span className="quiet-note">{rows.length} tracked</span>
-      </div>
-      <div className="table-wrap">
-        <table className="data-table">
-          <thead>
-            <tr>
-              <th>Software</th>
-              <th>Latest detected</th>
-              <th>Last detected</th>
-              <th>Where to get it</th>
-              <th>Why manual</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((item) => (
-              <tr key={item.id}>
-                <td>
-                  <div className="repo-name">
-                    <RepoIcon icon="lock" />
-                    <div>
-                      <strong>{item.name}</strong>
-                      {item.detectable ? (
-                        <small>
-                          <span className="ready-label">
-                            <calcite-icon icon="check-circle" scale="s" />
-                            detected
-                          </span>
-                        </small>
-                      ) : (
-                        <small>no version feed</small>
-                      )}
-                    </div>
-                  </div>
-                </td>
-                <td>
-                  <span className="mono">{item.detectedVersion ?? 'unknown'}</span>
-                </td>
-                <td>
-                  <DateCell value={item.detectedAt} />
-                </td>
-                <td>
-                  <LinkCell url={item.link} label="Get it" icon="launch" />
-                </td>
-                <td className="cell-detail">{item.note ?? '—'}</td>
-              </tr>
-            ))}
           </tbody>
         </table>
       </div>
@@ -764,20 +772,16 @@ function HelpGuide({ setPage }) {
             the last fetch cycle, and the Nexus cleanup controls.
           </li>
           <li>
-            <button className="text-button" onClick={() => setPage('downloaded')}>Auto-downloaded</button>
-            {' '}— apps whose installer is fetched automatically and delivered. Shows the downloaded
-            version, when it was fetched and last checked, and where it landed (folder path or a
-            clickable Nexus link).
-          </li>
-          <li>
-            <button className="text-button" onClick={() => setPage('detect')}>Detect-only</button>
-            {' '}— apps a new version is <em>reported</em> for but never downloaded (e.g. scrape
-            sources). Grab the installer yourself from the linked page.
-          </li>
-          <li>
-            <button className="text-button" onClick={() => setPage('manual')}>Manual</button>
-            {' '}— licensed or blocked installers obtained by hand. Version is detected where a feed
-            exists; each row links to where to get it and explains why it’s manual.
+            <button className="text-button" onClick={() => setPage('software')}>Software</button>
+            {' '}— one unified list of everything tracked, with a tag on each row showing how its
+            version is found:
+            {' '}<strong>Auto</strong> (installer fetched automatically and delivered — shows the
+            downloaded version and where it landed, a folder path or a clickable Nexus link),
+            {' '}<strong>Detect</strong> (a new version is <em>reported</em> but never downloaded,
+            e.g. scrape sources — grab it yourself from the linked page), and
+            {' '}<strong>Manual</strong> (licensed or blocked installers obtained by hand, detected
+            where a feed exists, with a note on why they’re manual). Sort by last updated, name, or
+            update status, and filter by type or “update available”.
           </li>
           <li>
             <button className="text-button" onClick={() => setPage('spocc')}>SPOCC Audit</button>
@@ -944,8 +948,8 @@ function Overview({ model, onRunCheck, run, setPage, onPurge, purge }) {
             <span className="eyebrow">Attention required</span>
             <h2>Downloads with a newer version</h2>
           </div>
-          <button className="text-button" onClick={() => setPage('downloaded')}>
-            View all downloads <calcite-icon icon="arrow-right" scale="s" />
+          <button className="text-button" onClick={() => setPage('software')}>
+            View all software <calcite-icon icon="arrow-right" scale="s" />
           </button>
         </div>
         {attention.length ? (
@@ -1172,6 +1176,10 @@ export default function App() {
   const [loadError, setLoadError] = useState(null);
   const [notice, setNotice] = useState(null);
   const [search, setSearch] = useState('');
+  // Unified Software list controls.
+  const [sortBy, setSortBy] = useState('lastUpdated'); // 'lastUpdated' | 'name' | 'status'
+  const [kindFilter, setKindFilter] = useState('all'); // 'all' | 'auto' | 'detect' | 'manual'
+  const [statusFilter, setStatusFilter] = useState('all'); // 'all' | 'updateAvailable'
   const [run, setRun] = useState({ running: false, lastRun: null });
   const [purge, setPurge] = useState({ running: false, lastPurge: null });
   const [audit, setAudit] = useState({ auditing: false, lastAudit: null });
@@ -1446,27 +1454,57 @@ export default function App() {
   const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0, spocc: 0 };
 
   const filtered = useMemo(() => {
-    if (!model) return { downloaded: [], detect: [], manual: [], spocc: [] };
+    if (!model) return { spocc: [] };
     return {
-      downloaded: model.downloaded.filter((item) => matchesSearch(item, search)),
-      detect: model.detect.filter((item) => matchesSearch(item, search)),
-      manual: model.manual.filter((item) => matchesSearch(item, search)),
       spocc: (model.spocc?.apps ?? []).filter((item) => matchesSearch(item, search)),
     };
   }, [model, search]);
 
+  // Priority order for the "Update status" sort (most actionable first).
+  const STATUS_SORT_PRIORITY = {
+    'update available': 3,
+    detected: 2,
+    manual: 1,
+    'up to date': 0,
+  };
+
+  // The merged, filtered, and sorted unified Software list.
+  const unifiedRows = useMemo(() => {
+    const rows = buildUnifiedRows(model).filter((row) => {
+      if (!matchesSearch(row, search)) return false;
+      if (kindFilter !== 'all' && row.kind !== kindFilter) return false;
+      if (statusFilter === 'updateAvailable' && !row.updateAvailable) return false;
+      return true;
+    });
+    const sorted = [...rows];
+    if (sortBy === 'name') {
+      sorted.sort((a, b) => (a.name ?? '').localeCompare(b.name ?? ''));
+    } else if (sortBy === 'status') {
+      sorted.sort(
+        (a, b) =>
+          (STATUS_SORT_PRIORITY[b.status] ?? -1) - (STATUS_SORT_PRIORITY[a.status] ?? -1),
+      );
+    } else {
+      // lastUpdated DESC (newest first); rows with no timestamp sort last.
+      sorted.sort((a, b) => {
+        const ta = a.lastUpdated ? new Date(a.lastUpdated).getTime() : -Infinity;
+        const tb = b.lastUpdated ? new Date(b.lastUpdated).getTime() : -Infinity;
+        return tb - ta;
+      });
+    }
+    return sorted;
+    // STATUS_SORT_PRIORITY is a module-stable literal; safe to omit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [model, search, kindFilter, statusFilter, sortBy]);
+
   const [title, subtitle] = pageDetails[page];
-  const showToolbar = ['downloaded', 'detect', 'manual', 'spocc'].includes(page);
+  const showToolbar = ['software', 'spocc'].includes(page);
   const resultCount =
-    page === 'downloaded'
-      ? filtered.downloaded.length
-      : page === 'detect'
-        ? filtered.detect.length
-        : page === 'manual'
-          ? filtered.manual.length
-          : page === 'spocc'
-            ? filtered.spocc.length
-            : 0;
+    page === 'software'
+      ? unifiedRows.length
+      : page === 'spocc'
+        ? filtered.spocc.length
+        : 0;
 
   return (
     <div className={`app-shell app-shell--${theme} calcite-mode-${theme}`}>
@@ -1520,15 +1558,11 @@ export default function App() {
           <nav aria-label="Primary navigation">
             {navigationItems.map((item) => {
               const badge =
-                item.id === 'downloaded'
-                  ? counts.downloaded
-                  : item.id === 'detect'
-                    ? counts.detect
-                    : item.id === 'manual'
-                      ? counts.manual
-                      : item.id === 'spocc'
-                        ? counts.spocc
-                        : null;
+                item.id === 'software'
+                  ? counts.downloaded + counts.detect + counts.manual
+                  : item.id === 'spocc'
+                    ? counts.spocc
+                    : null;
               return (
                 <button
                   key={item.id}
@@ -1618,6 +1652,37 @@ export default function App() {
                   onChange={(event) => setSearch(event.target.value)}
                 />
               </div>
+              {page === 'software' && (
+                <>
+                  <select
+                    aria-label="Sort software"
+                    value={sortBy}
+                    onChange={(event) => setSortBy(event.target.value)}
+                  >
+                    <option value="lastUpdated">Sort: Last updated</option>
+                    <option value="name">Sort: Software name (A–Z)</option>
+                    <option value="status">Sort: Update status</option>
+                  </select>
+                  <select
+                    aria-label="Filter by detection type"
+                    value={kindFilter}
+                    onChange={(event) => setKindFilter(event.target.value)}
+                  >
+                    <option value="all">Type: All</option>
+                    <option value="auto">Type: Auto</option>
+                    <option value="detect">Type: Detect</option>
+                    <option value="manual">Type: Manual</option>
+                  </select>
+                  <select
+                    aria-label="Filter by update status"
+                    value={statusFilter}
+                    onChange={(event) => setStatusFilter(event.target.value)}
+                  >
+                    <option value="all">Status: All</option>
+                    <option value="updateAvailable">Update available only</option>
+                  </select>
+                </>
+              )}
               <span className="result-count">{resultCount} items</span>
             </div>
           )}
@@ -1640,9 +1705,7 @@ export default function App() {
                   purge={purge}
                 />
               )}
-              {page === 'downloaded' && <Downloaded rows={filtered.downloaded} />}
-              {page === 'detect' && <Detect rows={filtered.detect} />}
-              {page === 'manual' && <Manual rows={filtered.manual} />}
+              {page === 'software' && <SoftwarePage rows={unifiedRows} />}
               {page === 'spocc' && (
                 <SpoccAudit
                   rows={filtered.spocc}
