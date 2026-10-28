@@ -1668,10 +1668,12 @@ export default function App() {
                     value={kindFilter}
                     onChange={(event) => setKindFilter(event.target.value)}
                   >
-                    <option value="all">Type: All</option>
-                    <option value="auto">Type: Auto</option>
-                    <option value="detect">Type: Detect</option>
-                    <option value="manual">Type: Manual</option>
+                    <option value="all">
+                      Type: All ({counts.downloaded + counts.detect + counts.manual})
+                    </option>
+                    <option value="auto">Type: Auto ({counts.downloaded})</option>
+                    <option value="detect">Type: Detect ({counts.detect})</option>
+                    <option value="manual">Type: Manual ({counts.manual})</option>
                   </select>
                   <select
                     aria-label="Filter by update status"
