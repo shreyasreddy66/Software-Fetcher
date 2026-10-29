@@ -364,6 +364,12 @@ select,
   color: var(--muted);
   font-size: 12px;
 }
+.clear-filters {
+  padding: 0 8px 0 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--teal-dark);
+}
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

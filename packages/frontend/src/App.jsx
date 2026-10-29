@@ -1505,6 +1505,22 @@ export default function App() {
       : page === 'spocc'
         ? filtered.spocc.length
         : 0;
+  // Total (unfiltered) count for the current page, so the toolbar can show
+  // "N of TOTAL shown" and reveal a Clear-filters link only when a filter is on.
+  const totalCount =
+    page === 'software'
+      ? counts.downloaded + counts.detect + counts.manual
+      : page === 'spocc'
+        ? (model?.spocc?.apps ?? []).length
+        : 0;
+  const filtersActive =
+    search.trim() !== '' ||
+    (page === 'software' && (kindFilter !== 'all' || statusFilter !== 'all'));
+  const clearFilters = useCallback(() => {
+    setSearch('');
+    setKindFilter('all');
+    setStatusFilter('all');
+  }, []);
 
   return (
     <div className={`app-shell app-shell--${theme} calcite-mode-${theme}`}>
@@ -1685,7 +1701,16 @@ export default function App() {
                   </select>
                 </>
               )}
-              <span className="result-count">{resultCount} items</span>
+              <span className="result-count">
+                {filtersActive
+                  ? `${resultCount} of ${totalCount} shown`
+                  : `${resultCount} items`}
+              </span>
+              {filtersActive && (
+                <button type="button" className="text-button clear-filters" onClick={clearFilters}>
+                  Clear filters
+                </button>
+              )}
             </div>
           )}
 
