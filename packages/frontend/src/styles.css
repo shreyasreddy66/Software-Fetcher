@@ -561,6 +561,25 @@ select,
   color: var(--muted);
   font-size: 12px;
 }
+/* Per-app version-history summary under the SPOCC parent row. Layout only —
+   colors come from the existing status/.cell-detail/.quiet-note rules. */
+.spocc-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin-top: 6px;
+}
+.spocc-summary-dis {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+}
+.spocc-dis-reason {
+  margin-left: 6px;
+  color: var(--muted);
+}
 .repo-name {
   display: flex;
   align-items: center;

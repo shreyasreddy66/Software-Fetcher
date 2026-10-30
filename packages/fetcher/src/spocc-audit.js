@@ -48,6 +48,11 @@ function isSimulated() {
  *   apps: [
  *     { id, name, version, swid, spoccName, approvalStatus,
  *       disapprovalReason, approvedVersions, isLatestVersionUsed }
+ *   ],
+ *   appSummaries: [
+ *     { appId, name, spoccName, swid, approvedVersion, approvedVersions,
+ *       recentDisapproved: [{ version, reason }], fetchedVersions,
+ *       latestFetched, versionsExceedingApproved, aheadOfApproved }
  *   ]
  * }
  * Returns null when no audit has run yet.
@@ -247,7 +252,7 @@ function isAuditing() {
 async function runAudit() {
   if (auditInProgress) {
     logger.warn("A SPOCC audit is already running; skipping this trigger.");
-    return loadAudit() || { lastRunAt: null, simulated: isSimulated(), apps: [], note: "skipped (already running)" };
+    return loadAudit() || { lastRunAt: null, simulated: isSimulated(), apps: [], appSummaries: [], note: "skipped (already running)" };
   }
   auditInProgress = true;
 
@@ -260,7 +265,7 @@ async function runAudit() {
       const note =
         "@Enterprise-GIS/spocc-check is not installed. Run `npm install` in packages/fetcher.";
       logger.error(`SPOCC audit: ${note}`);
-      const result = { lastRunAt: new Date().toISOString(), simulated: isSimulated(), apps: [], note };
+      const result = { lastRunAt: new Date().toISOString(), simulated: isSimulated(), apps: [], appSummaries: [], note };
       saveAudit(result);
       return result;
     }
@@ -287,7 +292,7 @@ async function runAudit() {
     if (entries.length === 0) {
       const note = "No software with a Nexus delivery to audit yet. Run a fetch cycle first.";
       logger.warn(`SPOCC audit: ${note}`);
-      const result = { lastRunAt: new Date().toISOString(), simulated: isSimulated(), apps: [], note };
+      const result = { lastRunAt: new Date().toISOString(), simulated: isSimulated(), apps: [], appSummaries: [], note };
       saveAudit(result);
       return result;
     }
@@ -316,10 +321,12 @@ async function runAudit() {
     const spoccResults = await SPOCC.ExecuteSPOCCCheck(pkgPaths, false, token, simulated);
 
     const auditedApps = mapResults(spoccResults, entries);
+    const appSummaries = deriveAppSummaries(auditedApps);
     const result = {
       lastRunAt: new Date().toISOString(),
       simulated,
       apps: auditedApps,
+      appSummaries,
       note: null,
     };
     saveAudit(result);
@@ -423,4 +430,115 @@ function mapResults(spoccResults, entries) {
   return rows;
 }
 
-module.exports = { runAudit, loadAudit, isAuditing, auditFile: AUDIT_FILE };
+/**
+ * Build one per-app summary from the flat per-(app,version) audit rows, so the
+ * UI can show — at a glance, per app — the newest APPROVED version, the last
+ * 1-2 DISAPPROVED versions (with reason), any FETCHED version that EXCEEDS the
+ * approved one, and whether the latest fetched version is AHEAD of SPOCC.
+ *
+ * Pure + additive: it reads rows (newest-first within an app, as mapResults
+ * leaves them) and never mutates them. Every semver comparison is guarded by
+ * isComparableSemver on BOTH operands, so non-semver labels (dates like
+ * "2026-09-09", "latest", installer filenames, "unknown") can never throw or
+ * mis-rank — they are simply excluded from the max/exceeds math.
+ *
+ * @param {Array} rows  mapResults() output: one row per (app, version)
+ * @returns {Array} one summary per appId (grouped like the frontend does)
+ */
+function deriveAppSummaries(rows) {
+  const { compareSemver } = require("./sources/json-feed");
+  const { isComparableSemver } = require("./fetcher");
+
+  // Group by the same key order the frontend uses (appId -> depName -> name),
+  // preserving the rows' existing newest-first order within each app.
+  const groups = new Map();
+  for (const r of rows || []) {
+    const key = r.appId || r.depName || r.name;
+    if (!groups.has(key)) {
+      groups.set(key, {
+        appId: key,
+        name: r.name || key,
+        spoccName: r.spoccName || null,
+        swid: r.swid || null,
+        versions: [],
+      });
+    }
+    groups.get(key).versions.push(r);
+  }
+
+  const summaries = [];
+  for (const g of groups.values()) {
+    // Union of approved versions across the app's rows (pass-through; each row
+    // already carries the app's approvedVersions, but rows can differ, so union
+    // and de-dupe while preserving first-seen order).
+    const approvedVersions = [];
+    const approvedSeen = new Set();
+    for (const v of g.versions) {
+      for (const av of v.approvedVersions || []) {
+        if (!approvedSeen.has(av)) {
+          approvedSeen.add(av);
+          approvedVersions.push(av);
+        }
+      }
+    }
+
+    // Newest approved version = max comparable member (null if none comparable).
+    let approvedVersion = null;
+    for (const av of approvedVersions) {
+      if (!isComparableSemver(av)) continue;
+      if (approvedVersion === null || compareSemver(av, approvedVersion) > 0) {
+        approvedVersion = av;
+      }
+    }
+
+    // Last 1-2 disapproved versions (rows are already newest-first).
+    const recentDisapproved = g.versions
+      .filter((v) => v.approvalStatus === "disapproved")
+      .slice(0, 2)
+      .map((v) => ({ version: v.version, reason: v.disapprovalReason || null }));
+
+    // Every audited version for this app, newest-first, de-duped.
+    const fetchedVersions = [];
+    const fetchedSeen = new Set();
+    for (const v of g.versions) {
+      if (v.version == null) continue;
+      if (fetchedSeen.has(v.version)) continue;
+      fetchedSeen.add(v.version);
+      fetchedVersions.push(v.version);
+    }
+    const latestFetched = fetchedVersions.length ? fetchedVersions[0] : null;
+
+    // Fetched versions strictly greater than the approved version (guarded;
+    // empty when approvedVersion is null or nothing comparable exceeds it).
+    const versionsExceedingApproved = [];
+    if (approvedVersion !== null) {
+      for (const f of fetchedVersions) {
+        if (!isComparableSemver(f)) continue;
+        if (compareSemver(f, approvedVersion) > 0) {
+          versionsExceedingApproved.push(f);
+        }
+      }
+    }
+
+    const aheadOfApproved =
+      approvedVersion !== null && versionsExceedingApproved.length > 0;
+
+    summaries.push({
+      appId: g.appId,
+      name: g.name,
+      spoccName: g.spoccName,
+      swid: g.swid,
+      approvedVersion,
+      approvedVersions,
+      recentDisapproved,
+      fetchedVersions,
+      latestFetched,
+      versionsExceedingApproved,
+      aheadOfApproved,
+    });
+  }
+
+  return summaries;
+}
+
+module.exports = { runAudit, loadAudit, isAuditing, deriveAppSummaries, auditFile: AUDIT_FILE };

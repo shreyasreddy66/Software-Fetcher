@@ -550,6 +550,16 @@ function SpoccAudit({ rows, meta, audit, onRunAudit }) {
   const disapproved = rows.filter((r) => r.approvalStatus === 'disapproved').length;
 
   const groups = useMemo(() => groupSpoccByApp(rows), [rows]);
+  // Per-app version-history summaries, keyed by the same group key as
+  // groupSpoccByApp (appId → depName → name). Additive: absent summaries just
+  // leave a group rendering exactly as before.
+  const summaries = useMemo(() => {
+    const map = new Map();
+    for (const s of meta?.appSummaries ?? []) {
+      map.set(s.appId, s);
+    }
+    return map;
+  }, [meta?.appSummaries]);
   const [expanded, setExpanded] = useState(() => new Set());
   const toggle = (key) =>
     setExpanded((current) => {
@@ -631,7 +641,9 @@ function SpoccAudit({ rows, meta, audit, onRunAudit }) {
                 const disapprovedCount = group.versions.filter(
                   (v) => v.approvalStatus === 'disapproved',
                 ).length;
-                const hasConcern = rolled !== 'approved';
+                const summary = summaries.get(group.key) ?? null;
+                const ahead = summary?.aheadOfApproved === true;
+                const hasConcern = rolled !== 'approved' || ahead;
                 return (
                   <Fragment key={group.key}>
                     <tr
@@ -649,6 +661,70 @@ function SpoccAudit({ rows, meta, audit, onRunAudit }) {
                           <div>
                             <strong>{group.name}</strong>
                             {group.spoccName && <small>SPOCC: {group.spoccName}</small>}
+                            {summary && (
+                              <div className="spocc-summary">
+                                {summary.approvedVersion ? (
+                                  <StatusBadge
+                                    state="current"
+                                    label={`approved: ${summary.approvedVersion}`}
+                                    title={`Newest SPOCC-approved version: ${summary.approvedVersion}`}
+                                  />
+                                ) : (
+                                  <span className="quiet-note">
+                                    No SPOCC-approved version yet
+                                  </span>
+                                )}
+                                {ahead && (
+                                  <StatusBadge
+                                    state="update"
+                                    label={`Ahead of SPOCC — submit ${
+                                      summary.latestFetched ?? ''
+                                    } for approval`}
+                                    title={`The latest fetched version (${
+                                      summary.latestFetched ?? '—'
+                                    }) is ahead of the newest SPOCC-approved version (${
+                                      summary.approvedVersion ?? '—'
+                                    }). Submit it to SPOCC for approval.`}
+                                  />
+                                )}
+                                {summary.versionsExceedingApproved?.length > 0 && (
+                                  <div className="cell-detail">
+                                    Fetched beyond approved:{' '}
+                                    <span
+                                      className="mono"
+                                      title={summary.versionsExceedingApproved.join(', ')}
+                                    >
+                                      {summary.versionsExceedingApproved
+                                        .slice(0, 5)
+                                        .join(', ')}
+                                      {summary.versionsExceedingApproved.length > 5
+                                        ? ` +${
+                                            summary.versionsExceedingApproved.length - 5
+                                          } more`
+                                        : ''}
+                                    </span>
+                                  </div>
+                                )}
+                                {summary.recentDisapproved?.length > 0 && (
+                                  <div className="spocc-summary-dis">
+                                    {summary.recentDisapproved.map((d) => (
+                                      <div key={d.version} className="cell-detail">
+                                        <StatusBadge
+                                          state="danger"
+                                          label={`disapproved: ${d.version}`}
+                                          title={d.reason ?? 'disapproved'}
+                                        />
+                                        {d.reason && (
+                                          <span className="spocc-dis-reason">
+                                            {d.reason}
+                                          </span>
+                                        )}
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </div>
                       </td>

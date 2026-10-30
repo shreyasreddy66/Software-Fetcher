@@ -818,4 +818,4 @@ function printStatus() {
   console.log("");
 }
 
-module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning, getLastPurge, resolveMode };
+module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning, getLastPurge, resolveMode, isComparableSemver };

@@ -249,6 +249,7 @@ function buildModel() {
     simulated: audit ? audit.simulated !== false : true,
     note: audit ? audit.note || null : null,
     apps: audit ? audit.apps || [] : [],
+    appSummaries: audit ? audit.appSummaries || [] : [],
   };
 
   return {
