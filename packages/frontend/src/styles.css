@@ -580,6 +580,19 @@ select,
   margin-left: 6px;
   color: var(--muted);
 }
+/* "Ahead of SPOCC only" filter toggle above the audit table. */
+.spocc-ahead-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.spocc-ahead-filter input:disabled {
+  cursor: not-allowed;
+}
 .repo-name {
   display: flex;
   align-items: center;

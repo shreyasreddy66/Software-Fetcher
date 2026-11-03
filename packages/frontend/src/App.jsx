@@ -569,6 +569,19 @@ function SpoccAudit({ rows, meta, audit, onRunAudit }) {
       return next;
     });
 
+  // "Ahead of SPOCC only" filter: show just the apps whose latest fetched
+  // version exceeds the approved one (summary.aheadOfApproved). The count drives
+  // the control label and disables the toggle when nothing is ahead.
+  const [showAheadOnly, setShowAheadOnly] = useState(false);
+  const aheadCount = useMemo(
+    () => groups.filter((g) => summaries.get(g.key)?.aheadOfApproved === true).length,
+    [groups, summaries],
+  );
+  const visibleGroups =
+    showAheadOnly && aheadCount > 0
+      ? groups.filter((g) => summaries.get(g.key)?.aheadOfApproved === true)
+      : groups;
+
   return (
     <section className="surface">
       <div className="section-heading">
@@ -623,6 +636,18 @@ function SpoccAudit({ rows, meta, audit, onRunAudit }) {
       )}
 
       {rows.length ? (
+        <>
+          <label className="spocc-ahead-filter">
+            <input
+              type="checkbox"
+              checked={showAheadOnly}
+              disabled={aheadCount === 0}
+              onChange={(event) => setShowAheadOnly(event.target.checked)}
+            />
+            <span>
+              Ahead of SPOCC only{aheadCount > 0 ? ` (${aheadCount})` : ''}
+            </span>
+          </label>
         <div className="table-wrap">
           <table className="data-table spocc-grouped">
             <thead>
@@ -634,7 +659,7 @@ function SpoccAudit({ rows, meta, audit, onRunAudit }) {
               </tr>
             </thead>
             <tbody>
-              {groups.map((group) => {
+              {visibleGroups.map((group) => {
                 const isOpen = expanded.has(group.key);
                 const rolled = rollupStatus(group.versions);
                 const badge = spoccBadge(rolled);
@@ -796,6 +821,7 @@ function SpoccAudit({ rows, meta, audit, onRunAudit }) {
             </tbody>
           </table>
         </div>
+        </>
       ) : (
         <EmptyState
           icon="shield"
