@@ -24,6 +24,19 @@ function formatBytes(bytes) {
   return `${value.toFixed(value < 10 ? 1 : 0)} ${units[i]}`;
 }
 
+// Same linear pattern the server uses to pre-fill a version from a filename:
+// each ".digits" group is delimited by a literal dot, so there is no ambiguity.
+function versionFromFilename(name) {
+  const m = /(\d+(?:\.\d+)+)/.exec(name);
+  return m ? m[1] : '';
+}
+
+// Mirrors the server's version allowlist (the server is the real gate).
+const VERSION_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/;
+function isValidVersion(version) {
+  return VERSION_PATTERN.test(version) && !version.includes('..');
+}
+
 let fileIdCounter = 0;
 function nextId() {
   fileIdCounter += 1;
@@ -104,7 +117,7 @@ export default function UploadPage({ model }) {
 
   const [apps, setApps] = useState([]);
   const [appsError, setAppsError] = useState(null);
-  // { id, file, app, status, url, error, environments: [{ label, status, url, error }] }
+  // { id, file, app, version, subfolder, status, url, error, environments: [{ label, status, url, error }] }
   // `status`/`url`/`error` are item-level (derived from the worst per-env outcome)
   // so the existing busy/disabled/pending logic keeps working; `environments`
   // carries the independent per-destination outcomes for the status chips.
@@ -151,6 +164,8 @@ export default function UploadPage({ model }) {
           id: nextId(),
           file,
           app: '',
+          version: versionFromFilename(file.name),
+          subfolder: '',
           status: 'pending',
           url: null,
           error: null,
@@ -210,8 +225,28 @@ export default function UploadPage({ model }) {
   );
 
   const setItemApp = useCallback((id, app) => {
-    setItems((current) => current.map((it) => (it.id === id ? { ...it, app } : it)));
+    setItems((current) => current.map((it) => (it.id === id ? { ...it, app, subfolder: '' } : it)));
   }, []);
+
+  const setItemVersion = useCallback((id, version) => {
+    setItems((current) => current.map((it) => (it.id === id ? { ...it, version } : it)));
+  }, []);
+
+  const setItemSubfolder = useCallback((id, subfolder) => {
+    setItems((current) => current.map((it) => (it.id === id ? { ...it, subfolder } : it)));
+  }, []);
+
+  const appFor = useCallback((item) => apps.find((a) => a.id === item.app), [apps]);
+
+  // Ready = app + valid version + (subfolder when the app defines any).
+  const isReady = useCallback(
+    (item) => {
+      if (!item.app || !isValidVersion(item.version.trim())) return false;
+      const needsSub = (appFor(item)?.uploadSubfolders?.length ?? 0) > 0;
+      return !needsSub || !!item.subfolder;
+    },
+    [appFor],
+  );
 
   const removeItem = useCallback((id) => {
     setItems((current) => current.filter((it) => it.id !== id));
@@ -275,14 +310,23 @@ export default function UploadPage({ model }) {
   // summary: 'uploaded' | 'exists' | 'failed' (worst-case across environments).
   const uploadOne = useCallback(
     async (item) => {
-      if (!item.app) {
-        patchItem(item.id, { status: 'failed', error: 'Pick a destination app first.', environments: [] });
+      if (!isReady(item)) {
+        patchItem(item.id, {
+          status: 'failed',
+          error: 'Pick an app, a version and (if required) a subfolder first.',
+          environments: [],
+        });
         return 'failed';
       }
       patchItem(item.id, { status: 'uploading', error: null });
       try {
         if (!overwrite) {
-          const check = await checkNexusFile({ app: item.app, filename: item.file.name });
+          const check = await checkNexusFile({
+            app: item.app,
+            filename: item.file.name,
+            version: item.version.trim(),
+            subfolder: item.subfolder || undefined,
+          });
           const existing = toCheckEnvironments(check);
           // When every available environment already has the file, nothing to
           // upload — report per-env 'exists' and stop (matches today for 1 env).
@@ -295,7 +339,13 @@ export default function UploadPage({ model }) {
             return worstStatus(existing);
           }
         }
-        const result = await uploadToNexus({ app: item.app, file: item.file, overwrite });
+        const result = await uploadToNexus({
+          app: item.app,
+          version: item.version.trim(),
+          subfolder: item.subfolder || undefined,
+          file: item.file,
+          overwrite,
+        });
         const environments = toUploadEnvironments(result);
         setItemEnvironments(item.id, environments);
         return worstStatus(environments);
@@ -304,12 +354,12 @@ export default function UploadPage({ model }) {
         return 'failed';
       }
     },
-    [overwrite, patchItem, setItemEnvironments, toCheckEnvironments, toUploadEnvironments],
+    [isReady, overwrite, patchItem, setItemEnvironments, toCheckEnvironments, toUploadEnvironments],
   );
 
   const uploadAll = useCallback(async () => {
     const queue = itemsRef.current
-      .filter((it) => it.status === 'pending' || it.status === 'failed')
+      .filter((it) => (it.status === 'pending' || it.status === 'failed') && isReady(it))
       .map((it) => it.id);
     if (queue.length === 0) return;
     setSummary(null);
@@ -327,11 +377,12 @@ export default function UploadPage({ model }) {
       tone: totals.failed ? 'warning' : 'success',
       message: `${totals.uploaded} uploaded, ${totals.failed} failed, ${totals.exists} already existed.`,
     });
-  }, [uploadOne]);
+  }, [isReady, uploadOne]);
 
   const pendingCount = useMemo(
-    () => items.filter((it) => it.status === 'pending' || it.status === 'failed').length,
-    [items],
+    () =>
+      items.filter((it) => (it.status === 'pending' || it.status === 'failed') && isReady(it)).length,
+    [items, isReady],
   );
   const busy = batch != null;
 
@@ -363,8 +414,8 @@ export default function UploadPage({ model }) {
 
       <p className="quiet-note" style={{ marginTop: '12px' }}>
         Drop installers you obtained by hand (licensed or blocked products) to file them in Nexus
-        under the same <span className="mono">software/&lt;app&gt;/&lt;file&gt;</span> structure the
-        automated fetcher uses. Accepted: {ACCEPT_ATTR}.
+        under <span className="mono">software/&lt;app&gt;/&lt;version&gt;/[&lt;subfolder&gt;/]&lt;file&gt;</span>,
+        the same version-folder structure the automated fetcher uses. Accepted: {ACCEPT_ATTR}.
       </p>
 
       <div
@@ -452,6 +503,10 @@ export default function UploadPage({ model }) {
               const visual = statusVisual(item);
               const locked = item.status === 'uploading' || busy;
               const done = item.status === 'uploaded' || item.status === 'exists';
+              const appEntry = appFor(item);
+              const subfolders = appEntry?.uploadSubfolders || [];
+              const fieldsDisabled = locked || done || !nexusAvailable;
+              const versionText = item.version.trim();
               return (
                 <div className="upload-row" key={item.id}>
                   <div className="upload-row__file">
@@ -469,6 +524,31 @@ export default function UploadPage({ model }) {
                       disabled={locked || done || !nexusAvailable}
                       onChange={(app) => setItemApp(item.id, app)}
                     />
+                    <input
+                      type="text"
+                      className="upload-row__version"
+                      aria-label="Version"
+                      placeholder="Version (required)"
+                      maxLength={64}
+                      value={item.version}
+                      disabled={fieldsDisabled}
+                      onChange={(e) => setItemVersion(item.id, e.target.value)}
+                    />
+                    {subfolders.length > 0 && (
+                      <select
+                        aria-label="Subfolder"
+                        value={item.subfolder}
+                        disabled={fieldsDisabled}
+                        onChange={(e) => setItemSubfolder(item.id, e.target.value)}
+                      >
+                        <option value="">Select subfolder…</option>
+                        {subfolders.map((s) => (
+                          <option key={s} value={s}>
+                            {s}
+                          </option>
+                        ))}
+                      </select>
+                    )}
                   </div>
 
                   {item.environments && item.environments.length > 1 ? (
@@ -524,7 +604,7 @@ export default function UploadPage({ model }) {
                       icon-start="upload-to"
                       scale="s"
                       loading={item.status === 'uploading' || undefined}
-                      disabled={locked || done || !item.app || !nexusAvailable || undefined}
+                      disabled={locked || done || !isReady(item) || !nexusAvailable || undefined}
                       onClick={() => uploadOne(item)}
                     >
                       Upload
@@ -540,6 +620,12 @@ export default function UploadPage({ model }) {
                       aria-label="Remove from staging"
                     />
                   </div>
+
+                  {appEntry && versionText && (
+                    <div className="upload-row__hint mono">
+                      Target: software/{appEntry.nexusApp}/{versionText}/{item.subfolder ? `${item.subfolder}/` : ''}
+                    </div>
+                  )}
                 </div>
               );
             })}

@@ -1120,6 +1120,21 @@ select,
   border-radius: 10px;
   background: var(--calcite-color-foreground-1);
 }
+.upload-row__app {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.upload-row__app input,
+.upload-row__app select {
+  width: 100%;
+}
+.upload-row__hint {
+  grid-column: 1 / -1;
+  font-size: 0.78rem;
+  color: var(--calcite-color-text-3);
+}
 .upload-row__file {
   display: flex;
   align-items: center;

@@ -121,12 +121,12 @@ export function getSpoccStatus(options) {
 }
 
 // GET the list of all configured apps for the upload dropdown:
-// { apps: [{ id, name, nexusApp }] }.
+// { apps: [{ id, name, nexusApp, uploadSubfolders }] } (uploadSubfolders is [] when the app has none).
 export function getApps(options) {
   return requestJson('/api/apps', options);
 }
 
-// POST to check whether a file already exists in Nexus. Body: { app, filename }.
+// POST to check whether a file already exists in Nexus. Body: { app, filename, version, subfolder }.
 // Returns the per-environment shape (one entry per enabled nexus destination):
 //   { environments: [{ label, url, exists, available, reason }] }
 //   - available:true entries carry url + exists; reason is null unless the HEAD
@@ -134,11 +134,11 @@ export function getApps(options) {
 //   - available:false entries have url:null, exists:false and a reason string.
 // The legacy single-result shape { exists, url } may still be tolerated by
 // callers for safety, but the server now returns `environments`.
-export function checkNexusFile({ app, filename, ...options } = {}) {
+export function checkNexusFile({ app, filename, version, subfolder, ...options } = {}) {
   return requestJson('/api/nexus-check', {
     ...options,
     method: 'POST',
-    body: JSON.stringify({ app, filename }),
+    body: JSON.stringify({ app, filename, version, subfolder }),
   });
 }
 
@@ -152,9 +152,12 @@ export function checkNexusFile({ app, filename, ...options } = {}) {
 // The legacy single-result shapes ({ ok, url, filename } and
 // { ok, skipped, exists, url, filename }) may still be tolerated by callers for
 // safety, but the server now returns `environments`.
-export async function uploadToNexus({ app, file, overwrite = false, signal } = {}) {
+// Text fields (app, version, subfolder) are appended before the file part.
+export async function uploadToNexus({ app, version, subfolder, file, overwrite = false, signal } = {}) {
   const form = new FormData();
   form.append('app', app);
+  form.append('version', version);
+  if (subfolder) form.append('subfolder', subfolder);
   form.append('file', file);
 
   const path = `/api/dropzone-upload${overwrite ? '?overwrite=1' : ''}`;

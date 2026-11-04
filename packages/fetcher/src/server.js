@@ -345,16 +345,19 @@ function nexusUploadGuard(envs) {
  * and returns the sanitized folder name actually used in the Nexus path.
  * Returns null if the value matches no configured entry.
  */
-function resolveConfiguredApp(appValue) {
+function resolveConfiguredEntry(appValue) {
   if (typeof appValue !== "string" || !appValue) return null;
-  const config = fetcher.loadConfig();
-  for (const entry of config.software || []) {
-    const folder = entry.nexusApp || entry.id;
-    if (appValue === entry.id || appValue === folder) {
-      return folder;
-    }
-  }
-  return null;
+  const software = fetcher.loadConfig().software || [];
+  // Prefer an exact id match: several entries can share one nexusApp folder
+  // (e.g. the Esri entries), and the UI sends the unique entry id.
+  const byId = software.find((entry) => entry.id === appValue);
+  if (byId) return byId;
+  return software.find((entry) => (entry.nexusApp || entry.id) === appValue) || null;
+}
+
+function resolveConfiguredApp(appValue) {
+  const entry = resolveConfiguredEntry(appValue);
+  return entry ? entry.nexusApp || entry.id : null;
 }
 
 /**
@@ -371,14 +374,66 @@ function safeSegment(value) {
   return value;
 }
 
+const VERSION_MAX_LEN = 64;
+
+function isVersionChar(ch, first) {
+  const code = ch.charCodeAt(0);
+  const alnum =
+    (code >= 48 && code <= 57) || (code >= 65 && code <= 90) || (code >= 97 && code <= 122);
+  if (alnum) return true;
+  return !first && (ch === "." || ch === "_" || ch === "+" || ch === "-");
+}
+
+/**
+ * Validate the user-supplied version folder and optional subfolder for a
+ * hand upload. Version is a strict allowlist (letters/digits then . _ + -,
+ * max 64, no ".."), checked with a linear character loop. The subfolder must
+ * be an exact member of the app's configured uploadSubfolders (required when
+ * the app defines any, rejected when it defines none).
+ * Returns { ok: true, version, subfolder } or { ok: false, error }.
+ */
+function validateUploadSegments(appEntry, version, subfolder) {
+  if (typeof version !== "string" || !version) {
+    return { ok: false, error: "Version is required." };
+  }
+  let valid = version.length <= VERSION_MAX_LEN && !version.includes("..");
+  for (let i = 0; valid && i < version.length; i++) {
+    valid = isVersionChar(version[i], i === 0);
+  }
+  if (!valid) {
+    return {
+      ok: false,
+      error: "Invalid version: use letters, digits, '.', '_', '+', '-' (max 64).",
+    };
+  }
+  const allowed =
+    appEntry && Array.isArray(appEntry.uploadSubfolders) ? appEntry.uploadSubfolders : [];
+  const hasSub = subfolder !== undefined && subfolder !== null && subfolder !== "";
+  if (allowed.length) {
+    if (!hasSub) {
+      return {
+        ok: false,
+        error: `Subfolder is required for this app. Choose one of: ${allowed.join(", ")}.`,
+      };
+    }
+    if (typeof subfolder !== "string" || !allowed.includes(subfolder)) {
+      return { ok: false, error: "Unknown subfolder." };
+    }
+    return { ok: true, version, subfolder };
+  }
+  if (hasSub) return { ok: false, error: "This app does not use subfolders." };
+  return { ok: true, version, subfolder: null };
+}
+
 /**
  * Build the Nexus content URL for an uploaded file. Uses the dest's prefix
- * (default "software") under its repo, as {baseUrl}/repository/{repo}/{prefix}/{app}/{file}.
+ * (default "software") under its repo, as
+ * {baseUrl}/repository/{repo}/{prefix}/{app}/{version}/[{subfolder}/]{file}.
  */
-function uploadTargetUrl(baseUrl, dest, appFolder, filename) {
+function uploadTargetUrl(baseUrl, dest, appFolder, version, subfolder, filename) {
   const repo = dest.repo || "software-installers";
   const prefix = (dest.prefix || "software").replace(/^\/+|\/+$/g, "");
-  const segs = [prefix, appFolder, filename]
+  const segs = [prefix, appFolder, version, subfolder, filename]
     .filter(Boolean)
     .map((s) => encodeURIComponent(s));
   return `${baseUrl}/repository/${encodeURIComponent(repo)}/${segs.join("/")}`;
@@ -417,6 +472,8 @@ function nexusHead(targetUrl, auth) {
  * parts (e.g. { app }). Rejects on malformed input. The caller owns cleanup of
  * filePath / its staging dir.
  */
+const MAX_FIELD_BYTES = 4096;
+
 function parseMultipartToFile(req, boundary) {
   return new Promise((resolve, reject) => {
     const unique = `${Date.now().toString(36)}-${crypto.randomBytes(4).toString("hex")}`;
@@ -508,7 +565,7 @@ function parseMultipartToFile(req, boundary) {
             writeStream.on("error", fail);
             mode = "file";
           } else {
-            currentField = { name: partName, chunks: [] };
+            currentField = { name: partName, chunks: [], size: 0 };
             mode = "field";
           }
           continue;
@@ -523,7 +580,11 @@ function parseMultipartToFile(req, boundary) {
             if (buffer.length > keep) {
               const flush = buffer.slice(0, buffer.length - keep);
               if (mode === "file") writeStream.write(flush);
-              else currentField.chunks.push(flush);
+              else {
+                currentField.size += flush.length;
+                if (currentField.size > MAX_FIELD_BYTES) return fail(new Error("Form field too large."));
+                currentField.chunks.push(flush);
+              }
               buffer = buffer.slice(buffer.length - keep);
             }
             return;
@@ -538,6 +599,8 @@ function parseMultipartToFile(req, boundary) {
           if (mode === "file") {
             writeStream.write(content);
           } else {
+            currentField.size += content.length;
+            if (currentField.size > MAX_FIELD_BYTES) return fail(new Error("Form field too large."));
             currentField.chunks.push(content);
             fields[currentField.name] = Buffer.concat(currentField.chunks).toString("utf8");
             currentField = null;
@@ -816,11 +879,12 @@ function serve(port = 8787, host = "127.0.0.1") {
           id: e.id,
           name: e.name,
           nexusApp: e.nexusApp || e.id,
+          uploadSubfolders: Array.isArray(e.uploadSubfolders) ? e.uploadSubfolders : [],
         }));
         return sendJson(res, 200, { apps });
       }
 
-      // Check whether a file already exists in Nexus (HEAD). Body: { app, filename }.
+      // Check whether a file already exists in Nexus (HEAD). Body: { app, filename, version, subfolder }.
       // Fans out across every enabled nexus environment and reports each one.
       if (req.url.split("?")[0] === "/api/nexus-check" && req.method === "POST") {
         const envs = enabledNexusDests();
@@ -828,7 +892,8 @@ function serve(port = 8787, host = "127.0.0.1") {
         if (guard) return sendJson(res, guard.code, { error: guard.error });
         readJsonBody(req)
           .then(async (body) => {
-            const appFolder = resolveConfiguredApp(body.app);
+            const entry = resolveConfiguredEntry(body.app);
+            const appFolder = entry ? entry.nexusApp || entry.id : null;
             if (!appFolder) {
               return sendJson(res, 400, { error: "Unknown app. Pick a configured software entry." });
             }
@@ -837,6 +902,8 @@ function serve(port = 8787, host = "127.0.0.1") {
             if (!safeApp || !safeName) {
               return sendJson(res, 400, { error: "Invalid app or filename." });
             }
+            const seg = validateUploadSegments(entry, body.version, body.subfolder);
+            if (!seg.ok) return sendJson(res, 400, { error: seg.error });
             const environments = [];
             for (const env of envs) {
               if (!env.available) {
@@ -849,7 +916,7 @@ function serve(port = 8787, host = "127.0.0.1") {
                 });
                 continue;
               }
-              const url = uploadTargetUrl(env.baseUrl, env.dest, safeApp, safeName);
+              const url = uploadTargetUrl(env.baseUrl, env.dest, safeApp, seg.version, seg.subfolder, safeName);
               try {
                 const { exists } = await nexusHead(url, env.auth);
                 environments.push({ label: env.label, url, exists, available: true, reason: null });
@@ -891,7 +958,8 @@ function serve(port = 8787, host = "127.0.0.1") {
               return sendJson(res, 400, { error: "No file part found in the upload." });
             }
 
-            const appFolder = resolveConfiguredApp(fields.app);
+            const entry = resolveConfiguredEntry(fields.app);
+            const appFolder = entry ? entry.nexusApp || entry.id : null;
             if (!appFolder) {
               return sendJson(res, 400, { error: "Unknown app. Pick a configured software entry." });
             }
@@ -904,6 +972,9 @@ function serve(port = 8787, host = "127.0.0.1") {
             if (!ALLOWED_UPLOAD_EXT.has(ext)) {
               return sendJson(res, 400, { error: `File type ${ext || "(none)"} is not allowed.` });
             }
+
+            const seg = validateUploadSegments(entry, fields.version, fields.subfolder);
+            if (!seg.ok) return sendJson(res, 400, { error: seg.error });
 
             const overwriteParam = new URLSearchParams(req.url.split("?")[1] || "").get("overwrite");
             const overwrite = overwriteParam === "1" || overwriteParam === "true";
@@ -918,7 +989,7 @@ function serve(port = 8787, host = "127.0.0.1") {
                 environments.push({ label: env.label, url: null, status: "failed", error: env.reason });
                 continue;
               }
-              const url = uploadTargetUrl(env.baseUrl, env.dest, safeApp, safeName);
+              const url = uploadTargetUrl(env.baseUrl, env.dest, safeApp, seg.version, seg.subfolder, safeName);
               try {
                 if (!overwrite) {
                   try {
@@ -932,7 +1003,7 @@ function serve(port = 8787, host = "127.0.0.1") {
                   }
                 }
                 await nexus.putFile(url, filePath, env.auth);
-                logger.info(`Dashboard: uploaded ${safeName} to [${env.label}] (${safeApp}).`);
+                logger.info(`Dashboard: uploaded ${safeName} to [${env.label}] (${safeApp}/${seg.version}${seg.subfolder ? "/" + seg.subfolder : ""}).`);
                 environments.push({ label: env.label, url, status: "uploaded" });
               } catch (err) {
                 logger.error(`Dashboard upload to [${env.label}] failed: ${err.message}`);
@@ -1012,4 +1083,12 @@ function serve(port = 8787, host = "127.0.0.1") {
   return server;
 }
 
-module.exports = { serve, buildModel };
+module.exports = {
+  serve,
+  buildModel,
+  safeSegment,
+  validateUploadSegments,
+  uploadTargetUrl,
+  resolveConfiguredEntry,
+  resolveConfiguredApp,
+};

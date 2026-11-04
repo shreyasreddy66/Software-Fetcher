@@ -444,6 +444,7 @@ Per-software keys:
 | `mode`         | Optional override: `"download"` or `"detect"`. Defaults per source (see [Modes](#modes)). |
 | `note`         | Free text shown in status (e.g. why an item is manual).             |
 | `nexusApp`     | Folder name used under the download dir / Nexus prefix (defaults to `id`). |
+| `uploadSubfolders` | Optional list of allowed subfolders for dashboard hand-uploads (`<app>/<version>/<subfolder>/`); required when set. |
 | `versionSeparator` | Separator used when appending the version to filenames (default `_`). |
 | `versionConstraint` | Pin to a major/minor line (latest patch within it). See [Pinning to a major version line](#pinning-to-a-major-version-line). |
 
@@ -709,8 +710,8 @@ Some products can't be auto-downloaded — they're licensed, login-gated, or
 bot-blocked (e.g. Adobe Acrobat, Citrix, FileZilla). For those, the dashboard
 has an **Upload to Nexus** page where you drop installers you obtained manually
 and file them into Nexus under the same
-`software/<app>/<file>` layout the automated fetcher uses, so everything lives
-in one place.
+`software/<app>/<version>/[<subfolder>/]<file>` layout (the same version-folder
+shape the automated fetcher uses), so everything lives in one place.
 
 **Prerequisites:** Nexus must be configured and reachable — set `NEXUS_URL`,
 `NEXUS_USERNAME`, and `NEXUS_PASSWORD` and enable the `nexus` destination in
@@ -734,6 +735,11 @@ failed) for each one; a failure to one environment does not block the others.
 3. **Pick a destination app** for each file from the dropdown. This is the app
    folder the file lands under in Nexus (`software/<app>/…`); the list is every
    entry in `config/software.json`.
+   Then confirm the **Version** (required, pre-filled from the filename, e.g.
+   `Git-2.56.0-64-bit.exe` → `2.56.0`; letters, digits, `.` `_` `+` `-`, max 64)
+   and, for apps that define subfolders, pick a **Subfolder**. Upload and
+   Upload all stay disabled until app, version (and subfolder) are set. A hint
+   under the row shows the target path, e.g. `software/esri/12.1/patches/`.
 4. **Upload** — click **Upload** on a single row, or **Upload all** to process
    the whole list (it shows an `n/n` progress counter). Each row shows its
    status: Pending, Uploading, Uploaded (links to the Nexus location), Already
@@ -742,10 +748,23 @@ failed) for each one; a failure to one environment does not block the others.
    exists in Nexus and marks it **Already in Nexus** instead of re-uploading. To
    replace an existing file, turn on **Overwrite existing** first.
 
-Uploaded files use the same `${prefix}/${app}/${file}` layout as automated
-deliveries, so they appear in the dashboard's **Location** links and are audited
+Uploaded files land at `${prefix}/${app}/${version}/[${subfolder}/]${file}`: simple
+apps (GIMP, Git) use just the version folder, while complex ones (Esri) go one
+level deeper, e.g. `software/esri/12.1/patches/<file>` (matching
+`sync-esri-patches-to-nexus.sh`). They appear in the dashboard's **Location** links and are audited
 by SPOCC alongside everything else. Large installers stream straight through to
 Nexus, so multi-hundred-MB files are fine.
+
+`uploadSubfolders` is an optional per-entry list. When set, the subfolder is
+required and validated server-side against that list; when absent, no subfolder
+is allowed. Retention is disabled for the Esri folder so hand-uploaded versions
+aren't purged:
+
+```json
+{ "id": "esri-patches", "nexusApp": "esri",
+  "uploadSubfolders": ["server", "portal", "patches", "license"],
+  "retention": { "enabled": false } }
+```
 
 #### Retention / cleanup (purging old versions)
 
