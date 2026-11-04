@@ -656,6 +656,7 @@ select,
 .status--healthy,
 .status--clean,
 .status--approved,
+.status--success,
 .status--current {
   color: #0b6840;
   background: #e2f3e9;
@@ -663,12 +664,14 @@ select,
 .status--healthy .status__dot,
 .status--clean .status__dot,
 .status--approved .status__dot,
+.status--success .status__dot,
 .status--current .status__dot {
   background: var(--success);
 }
 .status--failed,
 .status--blocked,
 .status--disapproved,
+.status--danger,
 .status--error {
   color: #9a2929;
   background: #fbe5e5;
@@ -676,6 +679,7 @@ select,
 .status--failed .status__dot,
 .status--blocked .status__dot,
 .status--disapproved .status__dot,
+.status--danger .status__dot,
 .status--error .status__dot {
   background: var(--danger);
 }
@@ -912,12 +916,14 @@ select,
 }
 .app-shell--dark .status--healthy,
 .app-shell--dark .status--clean,
+.app-shell--dark .status--success,
 .app-shell--dark .status--current {
   color: #9ee0bc;
   background: #214534;
 }
 .app-shell--dark .status--failed,
 .app-shell--dark .status--blocked,
+.app-shell--dark .status--danger,
 .app-shell--dark .status--error {
   color: #ffb2b2;
   background: #512d2d;
