@@ -461,14 +461,16 @@ async function purgeOldVersions(dest, overrides = null) {
       `${result.errors.length} error(s).`
   );
   // Per-app rule summary so an operator can see whether each app used the
-  // DEFAULT (destination/built-in) or a per-package OVERRIDE, and why.
+  // DEFAULT (destination/built-in) or a per-package OVERRIDE, and why. An app
+  // excluded by a per-package rule (retention.enabled=false) is labelled
+  // EXCLUDED rather than DEFAULT — its purgeAfter/keepMinimum are moot because
+  // nothing is ever purged for it.
   for (const r of result.rules) {
-    const tag = r.source === "override" ? "OVERRIDE" : "DEFAULT";
-    logger.info(
-      `[nexus retention] ${r.app}: ${tag} — purgeAfter=${r.purgeAfter}, ` +
-        `keepMinimum=${r.keepMinimum}, enabled=${r.enabled}` +
-        (r.dryRun ? " (dry-run)" : "")
-    );
+    const tag = !r.enabled ? "EXCLUDED" : r.source === "override" ? "OVERRIDE" : "DEFAULT";
+    const detail = r.enabled
+      ? `purgeAfter=${r.purgeAfter}, keepMinimum=${r.keepMinimum}` + (r.dryRun ? " (dry-run)" : "")
+      : "retention.enabled=false — never purged";
+    logger.info(`[nexus retention] ${r.app}: ${tag} — ${detail}`);
   }
 
   return result;
