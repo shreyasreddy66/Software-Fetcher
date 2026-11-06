@@ -301,7 +301,7 @@ function VersionCell({ row }) {
 // The unified Software list: one sortable/filterable table replacing the old
 // Auto-downloaded / Detect-only / Manual pages. Rows arrive already
 // sorted+filtered from App(). Keeps the SPOCC-style expandable Esri patch row.
-function SoftwarePage({ rows }) {
+function SoftwarePage({ rows, search = '', kindFilter = 'all', statusFilter = 'all' }) {
   // Collapse state for expandable patch-set rows (Esri), mirroring the SPOCC
   // audit collapsible. Keyed by the row id.
   const [expanded, setExpanded] = useState(() => new Set());
@@ -314,11 +314,20 @@ function SoftwarePage({ rows }) {
     });
 
   if (!rows.length) {
+    // Echo the active filters so it's clear why nothing matched.
+    const active = [];
+    if (search.trim()) active.push(`search “${search.trim()}”`);
+    if (kindFilter !== 'all') active.push(`type ${KIND_META[kindFilter]?.label ?? kindFilter}`);
+    if (statusFilter === 'updateAvailable') active.push('status Update available');
     return (
       <EmptyState
         icon="search"
         title="No matching software"
-        description="Try clearing the search box or the type/status filters above."
+        description={
+          active.length
+            ? `Nothing matches ${active.join(', ')}. Try clearing a filter above.`
+            : 'No software is tracked yet.'
+        }
       />
     );
   }
@@ -1834,7 +1843,14 @@ export default function App() {
                   purge={purge}
                 />
               )}
-              {page === 'software' && <SoftwarePage rows={unifiedRows} />}
+              {page === 'software' && (
+                <SoftwarePage
+                  rows={unifiedRows}
+                  search={search}
+                  kindFilter={kindFilter}
+                  statusFilter={statusFilter}
+                />
+              )}
               {page === 'spocc' && (
                 <SpoccAudit
                   rows={filtered.spocc}
