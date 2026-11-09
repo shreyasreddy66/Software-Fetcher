@@ -1141,6 +1141,12 @@ select,
   font-size: 0.78rem;
   color: var(--calcite-color-text-3);
 }
+.upload-row__hint--warn {
+  color: #845008;
+}
+.app-shell--dark .upload-row__hint--warn {
+  color: #ffd28c;
+}
 .upload-row__file {
   display: flex;
   align-items: center;

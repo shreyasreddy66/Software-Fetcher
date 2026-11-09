@@ -507,6 +507,7 @@ export default function UploadPage({ model }) {
               const subfolders = appEntry?.uploadSubfolders || [];
               const fieldsDisabled = locked || done || !nexusAvailable;
               const versionText = item.version.trim();
+              const fileVersion = versionFromFilename(item.file.name);
               return (
                 <div className="upload-row" key={item.id}>
                   <div className="upload-row__file">
@@ -620,6 +621,16 @@ export default function UploadPage({ model }) {
                       aria-label="Remove from staging"
                     />
                   </div>
+
+                  {/* Non-blocking hint: the typed version differs from the one in
+                      the filename (catches typos). The upload is still allowed. */}
+                  {versionText && fileVersion && versionText !== fileVersion && (
+                    <div className="upload-row__hint upload-row__hint--warn" role="status">
+                      Heads up: the filename suggests version{' '}
+                      <span className="mono">{fileVersion}</span>, but you entered{' '}
+                      <span className="mono">{versionText}</span>.
+                    </div>
+                  )}
 
                   {appEntry && versionText && (
                     <div className="upload-row__hint mono">
