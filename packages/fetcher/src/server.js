@@ -242,8 +242,11 @@ function buildModel() {
 
   // SPOCC dependency audit results (the last audit run over Nexus-delivered
   // software). Null apps/lastRunAt until the first audit has run.
-  const audit = spoccAudit.loadAudit();
+  // When SPOCC auditing is disabled, never surface stale cached results.
+  const spoccEnabled = spoccAudit.isEnabled(config);
+  const audit = spoccEnabled ? spoccAudit.loadAudit() : null;
   const spocc = {
+    enabled: spoccEnabled,
     available: true,
     lastRunAt: audit ? audit.lastRunAt : null,
     simulated: audit ? audit.simulated !== false : true,
@@ -833,6 +836,9 @@ function serve(port = 8787, host = "127.0.0.1") {
       // is already running from ANY trigger (this UI or the scheduler cycle),
       // using the audit module's shared lock, not just this server's flag.
       if (req.url === "/api/spocc/run" && req.method === "POST") {
+        if (!spoccAudit.isEnabled(fetcher.loadConfig())) {
+          return sendJson(res, 409, { error: "SPOCC auditing is disabled" });
+        }
         if (auditing || spoccAudit.isAuditing()) {
           return sendJson(res, 409, { auditing: true, message: "An audit is already in progress." });
         }

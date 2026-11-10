@@ -63,6 +63,8 @@ services:
       # or network needed. For a LIVE audit against the real SPOCC API (only
       # reachable from SBU / GitLab), set SPOCC_SIMULATED=false and provide a
       # SPOCC_API_TOKEN (from https://spocc.nga.mil/ui/api-key).
+      # Set SPOCC_ENABLED=false (e.g. in XC) to turn SPOCC auditing off entirely.
+      SPOCC_ENABLED: "${SPOCC_ENABLED:-}"
       SPOCC_SIMULATED: "${SPOCC_SIMULATED:-}"
       SPOCC_API_TOKEN: "${SPOCC_API_TOKEN:-}"
 

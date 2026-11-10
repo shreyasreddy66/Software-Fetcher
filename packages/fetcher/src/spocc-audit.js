@@ -40,6 +40,19 @@ function isSimulated() {
   return String(process.env.SPOCC_SIMULATED || "true").toLowerCase() !== "false";
 }
 
+// Whether SPOCC auditing is enabled. Env SPOCC_ENABLED (true/false/1/0) wins
+// over config `spocc.enabled`; absent in both means enabled (default).
+function isEnabled(config) {
+  const raw = process.env.SPOCC_ENABLED;
+  if (raw !== undefined && String(raw).trim() !== "") {
+    const v = String(raw).trim().toLowerCase();
+    if (v === "false" || v === "0") return false;
+    if (v === "true" || v === "1") return true;
+  }
+  const cfg = config && config.spocc;
+  return !(cfg && cfg.enabled === false);
+}
+
 /**
  * Load the last audit result. Shape:
  * {
@@ -250,6 +263,10 @@ function isAuditing() {
  * real failure (spocc call rejected) by throwing, so callers can log it.
  */
 async function runAudit() {
+  // Defense in depth: callers check isEnabled too, but never reach SPOCC when off.
+  if (!isEnabled(require("./fetcher").loadConfig())) {
+    throw new Error("SPOCC auditing is disabled");
+  }
   if (auditInProgress) {
     logger.warn("A SPOCC audit is already running; skipping this trigger.");
     return loadAudit() || { lastRunAt: null, simulated: isSimulated(), apps: [], appSummaries: [], note: "skipped (already running)" };
@@ -541,4 +558,4 @@ function deriveAppSummaries(rows) {
   return summaries;
 }
 
-module.exports = { runAudit, loadAudit, isAuditing, deriveAppSummaries, auditFile: AUDIT_FILE };
+module.exports = { runAudit, loadAudit, isEnabled, isAuditing, deriveAppSummaries, auditFile: AUDIT_FILE };

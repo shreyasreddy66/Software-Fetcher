@@ -670,12 +670,16 @@ async function runCycle() {
   // Run the SPOCC dependency audit over the Nexus-delivered software. This runs
   // daily as part of the fetch cycle so the audit always reflects the versions
   // currently in Nexus. Failures are non-fatal — recorded in the report.
-  try {
-    const audit = await spoccAudit.runAudit();
-    report.spoccAudit = audit;
-  } catch (err) {
-    logger.error(`SPOCC audit error: ${err.message}`);
-    report.errors.push(`SPOCC audit error: ${err.message}`);
+  if (!spoccAudit.isEnabled(config)) {
+    logger.info("SPOCC auditing is disabled; skipping the audit.");
+  } else {
+    try {
+      const audit = await spoccAudit.runAudit();
+      report.spoccAudit = audit;
+    } catch (err) {
+      logger.error(`SPOCC audit error: ${err.message}`);
+      report.errors.push(`SPOCC audit error: ${err.message}`);
+    }
   }
 
   // Email the run summary (or write it to logs/last-report.txt if SMTP unset).

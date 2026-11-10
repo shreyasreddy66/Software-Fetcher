@@ -856,7 +856,7 @@ function GuideSection({ eyebrow, title, children }) {
   );
 }
 
-function HelpGuide({ setPage }) {
+function HelpGuide({ setPage, spoccEnabled }) {
   return (
     <>
       <GuideSection eyebrow="Getting started" title="What Software Fetcher does">
@@ -894,11 +894,13 @@ function HelpGuide({ setPage }) {
             where a feed exists, with a note on why they’re manual). Sort by last updated, name, or
             update status, and filter by type or “update available”.
           </li>
+          {spoccEnabled && (
           <li>
             <button className="text-button" onClick={() => setPage('spocc')}>SPOCC Audit</button>
             {' '}— approval status (approved / disapproved) of the software delivered to Nexus,
             checked against SPOCC. See its own section below.
           </li>
+          )}
         </ul>
       </GuideSection>
 
@@ -960,6 +962,7 @@ function HelpGuide({ setPage }) {
         </p>
       </GuideSection>
 
+      {spoccEnabled && (
       <GuideSection eyebrow="Approval checking" title="SPOCC dependency audit">
         <p>
           The <button className="text-button" onClick={() => setPage('spocc')}>SPOCC Audit</button>{' '}
@@ -980,6 +983,7 @@ function HelpGuide({ setPage }) {
           per-app SWIDs and run with SPOCC access for authoritative results.
         </p>
       </GuideSection>
+      )}
 
       <GuideSection eyebrow="Alerts" title="Run summaries & notifications">
         <p>
@@ -1563,6 +1567,8 @@ export default function App() {
   }, [pollRun, pollPurge, pollAudit]);
 
   const counts = model?.counts ?? { downloaded: 0, detect: 0, manual: 0, spocc: 0 };
+  // Missing/undefined flag (older payloads) counts as enabled.
+  const spoccEnabled = model?.spocc?.enabled !== false;
 
   const filtered = useMemo(() => {
     if (!model) return { spocc: [] };
@@ -1683,7 +1689,7 @@ export default function App() {
       <div className="shell-body">
         <aside className={`sidebar ${navOpen ? 'sidebar--open' : ''}`}>
           <nav aria-label="Primary navigation">
-            {navigationItems.map((item) => {
+            {navigationItems.filter((item) => spoccEnabled || item.id !== 'spocc').map((item) => {
               const badge =
                 item.id === 'software'
                   ? counts.downloaded + counts.detect + counts.manual
@@ -1851,7 +1857,7 @@ export default function App() {
                   statusFilter={statusFilter}
                 />
               )}
-              {page === 'spocc' && (
+              {page === 'spocc' && spoccEnabled && (
                 <SpoccAudit
                   rows={filtered.spocc}
                   meta={model?.spocc}
@@ -1859,8 +1865,15 @@ export default function App() {
                   onRunAudit={runAudit}
                 />
               )}
+              {page === 'spocc' && !spoccEnabled && (
+                <EmptyState
+                  icon="certificate"
+                  title="SPOCC auditing is disabled"
+                  description="SPOCC auditing is disabled in this environment."
+                />
+              )}
               {page === 'upload' && <UploadPage model={model} />}
-              {page === 'guide' && <HelpGuide setPage={setPage} />}
+              {page === 'guide' && <HelpGuide setPage={setPage} spoccEnabled={spoccEnabled} />}
             </>
           )}
         </main>

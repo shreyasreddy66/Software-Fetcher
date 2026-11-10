@@ -1284,6 +1284,21 @@ It uses the `@Enterprise-GIS/spocc-check` npm package and defaults to
 **simulated mode** (canned data, no token, no network), since the real SPOCC API
 is only reachable from SBU or GitLab pipelines.
 
+### Enabling / disabling the audit
+SPOCC auditing is **enabled by default**. Turn it off with the top-level
+`spocc.enabled` setting in `config/software.json`:
+
+```json
+"spocc": { "enabled": false }
+```
+
+The env var `SPOCC_ENABLED` (`true`/`false`/`1`/`0`) overrides the config value,
+so a deployment can flip it without editing JSON. **XC should set it to
+`false`** (the SPOCC API is unreachable there). When disabled, the audit does not
+run (not in the fetch cycle, and `POST /api/spocc/run` returns `409`), no SPOCC
+calls are made, the run report omits SPOCC results, and the dashboard hides the
+SPOCC Audit page, the "Run SPOCC audit" button, and the SWID / "Ahead of SPOCC"
+parts of the Software page.
 ### Updating SWIDs
 
 Each software entry's SWID is stored as a `swid` field on that entry in
