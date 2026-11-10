@@ -1284,21 +1284,65 @@ It uses the `@Enterprise-GIS/spocc-check` npm package and defaults to
 **simulated mode** (canned data, no token, no network), since the real SPOCC API
 is only reachable from SBU or GitLab pipelines.
 
-### Enabling / disabling the audit
-SPOCC auditing is **enabled by default**. Turn it off with the top-level
-`spocc.enabled` setting in `config/software.json`:
+### Enabling / disabling the audit (e.g. in XC)
+
+SPOCC auditing is **enabled by default**. The real SPOCC API is not reachable
+from XC, so **turn the audit off there**. There are two ways; use whichever fits
+your deployment. The environment variable wins over the config file.
+
+**Option 1: environment variable (recommended for XC, no file edits)**
+
+Set `SPOCC_ENABLED` on the container/service. Accepted values: `false` / `0` to
+disable, `true` / `1` to enable. An unset or empty value falls back to the config
+file.
+
+- docker compose: `docker-compose.yml` already passes it through, so put it in
+  the `.env` next to the compose file (or export it in the shell) and restart:
+
+  ```
+  SPOCC_ENABLED=false
+  ```
+
+  ```powershell
+  docker compose up -d        # recreates the container with the new value
+  ```
+
+- plain `docker run`: add `-e SPOCC_ENABLED=false`.
+- Kubernetes / XC platform: add `SPOCC_ENABLED=false` to the deployment's
+  environment variables and redeploy.
+
+**Option 2: config file**
+
+Set the top-level `spocc.enabled` flag in `packages/fetcher/config/software.json`
+(the key is optional; if it is missing the audit is enabled):
 
 ```json
 "spocc": { "enabled": false }
 ```
 
-The env var `SPOCC_ENABLED` (`true`/`false`/`1`/`0`) overrides the config value,
-so a deployment can flip it without editing JSON. **XC should set it to
-`false`** (the SPOCC API is unreachable there). When disabled, the audit does not
-run (not in the fetch cycle, and `POST /api/spocc/run` returns `409`), no SPOCC
-calls are made, the run report omits SPOCC results, and the dashboard hides the
-SPOCC Audit page, the "Run SPOCC audit" button, and the SWID / "Ahead of SPOCC"
-parts of the Software page.
+Restart the server/container after editing so the setting is picked up.
+
+**To turn it back on**, set `SPOCC_ENABLED=true` (or remove the variable) and
+set `"enabled": true` in the config, then restart. If you set `SPOCC_ENABLED`
+at all, it overrides the config, so remove it or change it there first.
+
+**How to confirm it took effect**
+
+- The log shows `SPOCC auditing is disabled; skipping the audit.` on each fetch
+  cycle.
+- The dashboard no longer shows the **SPOCC Audit** page in the left nav, and the
+  help guide drops its SPOCC sections.
+- `GET /api/status` returns `"spocc": { "enabled": false, ... }`.
+
+**What changes when it is disabled**
+
+- The audit does not run: not in the daily fetch cycle, and `POST /api/spocc/run`
+  returns `409 {"error":"SPOCC auditing is disabled"}`.
+- No calls are made to SPOCC.
+- The run report and email omit SPOCC results and errors.
+- Previously saved audit results are not shown.
+- Nothing else changes: fetching, Nexus delivery, retention and uploads work as
+  before.
 ### Updating SWIDs
 
 Each software entry's SWID is stored as a `swid` field on that entry in
