@@ -50,4 +50,26 @@ function update(state, id, patch) {
   return state[id];
 }
 
-module.exports = { load, save, get, update, stateFile: STATE_FILE };
+/**
+ * Remove state keys that no longer match any configured software id (e.g. an
+ * entry that was renamed or removed). Mutates `state` and returns the removed
+ * keys; the caller decides whether to save.
+ *
+ * Safety: does nothing (returns []) unless `validIds` is a non-empty array of
+ * ids, so an empty or failed-to-load config can never wipe the state.
+ */
+function prune(state, validIds) {
+  if (!state || typeof state !== "object") return [];
+  if (!Array.isArray(validIds) || validIds.length === 0) return [];
+  const keep = new Set(validIds);
+  const removed = [];
+  for (const key of Object.keys(state)) {
+    if (!keep.has(key)) {
+      delete state[key];
+      removed.push(key);
+    }
+  }
+  return removed;
+}
+
+module.exports = { load, save, get, update, prune, stateFile: STATE_FILE };

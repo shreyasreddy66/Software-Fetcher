@@ -648,6 +648,24 @@ async function runCycle() {
     }
   }
 
+  // Drop state for software that is no longer in the config (renamed/removed
+  // entries). Uses ALL configured ids, including disabled ones, so a disabled
+  // entry keeps its history. No-op when the config has no software entries.
+  try {
+    const removed = state.prune(
+      currentState,
+      (config.software || []).map((e) => e && e.id).filter(Boolean)
+    );
+    if (removed.length > 0) {
+      for (const key of removed) {
+        logger.info(`State: removed orphaned entry "${key}" (no matching software id in config).`);
+      }
+      state.save(currentState);
+    }
+  } catch (err) {
+    logger.warn(`State prune skipped: ${err.message}`);
+  }
+
   logger.info(
     `Cycle summary: ${report.downloaded.length} downloaded, ` +
       `${report.available.length} update(s) available (manual), ` +
