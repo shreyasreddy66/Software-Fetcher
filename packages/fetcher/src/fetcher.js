@@ -122,6 +122,22 @@ function resolveMode(entry) {
 }
 
 /**
+ * Whether software downloads are enabled. Env DOWNLOADS_ENABLED (true/false/1/0)
+ * wins over config `downloads.enabled`; absent in both means enabled (default).
+ * When disabled the cycle still checks versions but downloads/delivers nothing.
+ */
+function isDownloadsEnabled(config) {
+  const raw = process.env.DOWNLOADS_ENABLED;
+  if (raw !== undefined && String(raw).trim() !== "") {
+    const v = String(raw).trim().toLowerCase();
+    if (v === "false" || v === "0") return false;
+    if (v === "true" || v === "1") return true;
+  }
+  const cfg = config && config.downloads;
+  return !(cfg && cfg.enabled === false);
+}
+
+/**
  * Version-only detection (no download). Used for manual entries and for
  * detect-only sources (e.g. scrape). Resolves just the latest version, tracks
  * it, and records an "update available" item in the run report when it changes.
@@ -245,7 +261,7 @@ function detectPatchSet(entry, resolved, currentState, report, nowIso) {
   }
 }
 
-async function detectVersion(entry, currentState, report) {
+async function detectVersion(entry, currentState, report, opts = {}) {
   const nowIso = new Date().toISOString();
   const isManual = entry.source === "manual";
 
@@ -307,15 +323,19 @@ async function detectVersion(entry, currentState, report) {
   }
 
   const previous = state.get(currentState, entry.id) || {};
-  const previousDetected = previous.detectedVersion || null;
+  // For a download-mode entry checked while downloads are disabled, baseline
+  // against the last fetched version so unchanged software does not alert.
+  const previousDetected =
+    previous.detectedVersion || (opts.versionOnly ? previous.fetchedVersion : null) || null;
   const latestVersion = resolved.version;
   const changed = previousDetected !== latestVersion;
 
   state.update(currentState, entry.id, {
     lastCheckedAt: nowIso,
     manual: isManual,
-    detectOnly: !isManual,
+    detectOnly: !isManual && !opts.versionOnly,
     note: entry.note || null,
+    ...(opts.versionOnly ? { latestVersion } : {}),
     detectedVersion: latestVersion,
     detectedAt: changed ? nowIso : previous.detectedAt || nowIso,
     // How the version was resolved: a real HTML scrape ("scrape") or the Esri
@@ -367,6 +387,28 @@ async function detectVersion(entry, currentState, report) {
 }
 
 /**
+ * Downloads disabled: check the latest version of a download-mode entry without
+ * downloading or delivering. A `direct` entry only has a real version when it
+ * has a `versionSource`; without one there is nothing to detect without
+ * downloading, so just record the check time (no error).
+ */
+async function detectInsteadOfDownload(entry, currentState, report) {
+  let probe = entry;
+  if (entry.source === "direct") {
+    const vs = entry.versionSource;
+    if (!vs || !vs.source) {
+      logger.info(`${entry.name}: no version source configured; nothing to check while downloads are disabled.`);
+      state.update(currentState, entry.id, { lastCheckedAt: new Date().toISOString() });
+      state.save(currentState);
+      return;
+    }
+    probe = Object.assign({}, entry, vs, { id: entry.id, name: entry.name });
+  }
+  probe = Object.assign({}, probe, { versionOnly: true });
+  await detectVersion(probe, currentState, report, { versionOnly: true });
+}
+
+/**
  * Process a single software entry, routing by mode (detect vs download).
  */
 async function processEntry(entry, config, currentState, report) {
@@ -375,6 +417,12 @@ async function processEntry(entry, config, currentState, report) {
   // Detect-only: manual entries and detect sources (e.g. scrape).
   if (mode === "detect") {
     await detectVersion(entry, currentState, report);
+    return;
+  }
+
+  // Downloads disabled: version check only, nothing downloaded or delivered.
+  if (!isDownloadsEnabled(config)) {
+    await detectInsteadOfDownload(entry, currentState, report);
     return;
   }
 
@@ -625,6 +673,11 @@ async function runCycle() {
     errors: [], // strings
   };
 
+  if (!isDownloadsEnabled(config)) {
+    report.downloadsDisabled = true;
+    logger.info("Software downloads are disabled; checking versions only.");
+  }
+
   // Process every entry EXCEPT explicitly disabled non-manual download entries.
   // Manual entries and detect-only entries are always processed (they don't
   // download), so `enabled:false` on them still allows version detection.
@@ -840,4 +893,4 @@ function printStatus() {
   console.log("");
 }
 
-module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning, getLastPurge, resolveMode, isComparableSemver };
+module.exports = { runOnce, purgeOnce, printStatus, loadConfig, isRunning, getLastPurge, resolveMode, isDownloadsEnabled, isComparableSemver };

@@ -1343,6 +1343,38 @@ at all, it overrides the config, so remove it or change it there first.
 - Previously saved audit results are not shown.
 - Nothing else changes: fetching, Nexus delivery, retention and uploads work as
   before.
+### Enabling / disabling software downloads
+
+Downloads are **enabled by default**. To stop the fetcher downloading and
+delivering installers (e.g. in an environment that must not pull software), turn
+them off with either option. The environment variable wins over the config file.
+
+- **Environment variable:** set `DOWNLOADS_ENABLED=false` (`false` / `0` to
+  disable, `true` / `1` to enable). Unset or empty falls back to the config.
+  `docker-compose.yml` passes it through; restart after changing it.
+- **Config file:** set the top-level flag in `packages/fetcher/config/software.json`
+  (optional; if missing, downloads are enabled):
+
+  ```json
+  "downloads": { "enabled": false }
+  ```
+
+**What is skipped when disabled:** no installer is downloaded and nothing is
+delivered to any destination (folder or Nexus) by the fetch cycle, including
+`POST /api/run`.
+
+**What still works:** version detection for entries that would have been
+downloaded (the dashboard keeps showing latest versions and update alerts still
+fire), detect-only / manual / Esri entries, drag-and-drop uploads
+(`/api/dropzone-upload`), Nexus retention/purge and the SPOCC audit. `direct`
+entries without a `versionSource` have no version to check without downloading,
+so only their last-checked time is recorded.
+
+**To confirm:** the log shows `Software downloads are disabled; checking
+versions only.` each cycle, the run report/email says downloads were disabled,
+the Overview shows a notice, and `GET /api/status` returns
+`"downloads": { "enabled": false }`.
+
 ### Updating SWIDs
 
 Each software entry's SWID is stored as a `swid` field on that entry in

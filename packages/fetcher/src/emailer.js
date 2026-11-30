@@ -88,6 +88,9 @@ function buildHtml(report) {
   return (
     `<h2>Software Fetcher — run summary</h2>` +
     `<p>Run at ${when}. Destinations: ${report.destinations || "folder"}.</p>` +
+    (report.downloadsDisabled
+      ? `<p><b>Software downloads were disabled for this run; versions were checked only.</b></p>`
+      : "") +
     `<h3>Downloaded (${report.downloaded.length})</h3>` +
     fmtDownloaded(report.downloaded) +
     fmtAvailable(report.available) +
@@ -106,6 +109,9 @@ function buildText(report) {
   lines.push(`Run at ${new Date(report.startedAt).toLocaleString()}`);
   lines.push(`Destinations: ${report.destinations || "folder"}`);
   lines.push("");
+  if (report.downloadsDisabled) {
+    lines.push("Software downloads were disabled for this run; versions were checked only.");
+  }
   lines.push(`Downloaded (${report.downloaded.length}):`);
   for (const it of report.downloaded) {
     const locs = (it.deliveries || [])

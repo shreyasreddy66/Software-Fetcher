@@ -1032,6 +1032,8 @@ function Overview({ model, onRunCheck, run, setPage, onPurge, purge }) {
     detect.length +
     manual.filter((item) => item.detectable).length;
   const attention = downloaded.filter((item) => item.updateAvailable);
+  // Missing/undefined flag (older payloads) counts as enabled.
+  const downloadsEnabled = model?.downloads?.enabled !== false;
 
   return (
     <>
@@ -1152,6 +1154,12 @@ function Overview({ model, onRunCheck, run, setPage, onPurge, purge }) {
               </dd>
             </div>
           </dl>
+          {!downloadsEnabled && (
+            <p className="quiet-note" role="status">
+              <StatusBadge state="update" label="Downloads disabled" />{' '}
+              Software downloads are disabled in this environment; versions are checked but nothing is downloaded.
+            </p>
+          )}
           {run.lastRun?.error && (
             <div className="inline-error">
               <calcite-icon icon="exclamation-mark-triangle" scale="s" />

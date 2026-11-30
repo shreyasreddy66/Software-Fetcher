@@ -4,6 +4,9 @@
   "spocc": {
     "enabled": true
   },
+  "downloads": {
+    "enabled": true
+  },
 
   "destinations": [
     {

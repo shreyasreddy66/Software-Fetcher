@@ -65,6 +65,8 @@ services:
       # SPOCC_API_TOKEN (from https://spocc.nga.mil/ui/api-key).
       # Set SPOCC_ENABLED=false (e.g. in XC) to turn SPOCC auditing off entirely.
       SPOCC_ENABLED: "${SPOCC_ENABLED:-}"
+      # Set DOWNLOADS_ENABLED=false to stop downloading/delivering software (versions are still checked).
+      DOWNLOADS_ENABLED: "${DOWNLOADS_ENABLED:-}"
       SPOCC_SIMULATED: "${SPOCC_SIMULATED:-}"
       SPOCC_API_TOKEN: "${SPOCC_API_TOKEN:-}"
 

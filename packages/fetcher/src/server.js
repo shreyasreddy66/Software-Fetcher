@@ -266,6 +266,7 @@ function buildModel() {
     },
     nexusRetention,
     spocc,
+    downloads: { enabled: fetcher.isDownloadsEnabled(config) },
     downloaded,
     detect,
     manual,
