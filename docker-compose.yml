@@ -57,6 +57,10 @@ services:
       NEXUS_URL: "${NEXUS_URL:-}"
       NEXUS_USERNAME: "${NEXUS_USERNAME:-}"
       NEXUS_PASSWORD: "${NEXUS_PASSWORD:-}"
+      # Optional SECOND Nexus environment (also enable the nexus-env2 destination in config).
+      NEXUS2_URL: "${NEXUS2_URL:-}"
+      NEXUS2_USERNAME: "${NEXUS2_USERNAME:-}"
+      NEXUS2_PASSWORD: "${NEXUS2_PASSWORD:-}"
 
       # --- SPOCC audit ---
       # Simulated mode (default) uses spocc-check's canned sample data — no token
