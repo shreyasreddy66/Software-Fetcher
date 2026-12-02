@@ -238,15 +238,24 @@ export default function UploadPage({ model }) {
 
   const appFor = useCallback((item) => apps.find((a) => a.id === item.app), [apps]);
 
-  // Ready = app + valid version + (subfolder when the app defines any).
-  const isReady = useCallback(
+  // The first thing still missing before an item can upload, or null when it is
+  // ready: an app, a valid version, and a subfolder when the app defines any.
+  const missingReason = useCallback(
     (item) => {
-      if (!item.app || !isValidVersion(item.version.trim())) return false;
+      if (!item.app) return 'Choose an app first.';
+      const version = item.version.trim();
+      if (!version) return 'Enter a version.';
+      if (!isValidVersion(version)) {
+        return 'Version can only use letters, digits and . _ + - (max 64, no "..").';
+      }
       const needsSub = (appFor(item)?.uploadSubfolders?.length ?? 0) > 0;
-      return !needsSub || !!item.subfolder;
+      if (needsSub && !item.subfolder) return 'Choose a subfolder.';
+      return null;
     },
     [appFor],
   );
+
+  const isReady = useCallback((item) => missingReason(item) === null, [missingReason]);
 
   const removeItem = useCallback((id) => {
     setItems((current) => current.filter((it) => it.id !== id));
@@ -600,16 +609,21 @@ export default function UploadPage({ model }) {
                   )}
 
                   <div className="upload-row__actions">
-                    <calcite-button
-                      appearance="outline"
-                      icon-start="upload-to"
-                      scale="s"
-                      loading={item.status === 'uploading' || undefined}
-                      disabled={locked || done || !isReady(item) || !nexusAvailable || undefined}
-                      onClick={() => uploadOne(item)}
-                    >
-                      Upload
-                    </calcite-button>
+                    {/* The tooltip sits on a wrapper: a disabled button may not
+                        receive hover events. It only explains the "not ready"
+                        case, so it is empty once the item is ready or done. */}
+                    <span title={!done && !locked ? missingReason(item) || undefined : undefined}>
+                      <calcite-button
+                        appearance="outline"
+                        icon-start="upload-to"
+                        scale="s"
+                        loading={item.status === 'uploading' || undefined}
+                        disabled={locked || done || !isReady(item) || !nexusAvailable || undefined}
+                        onClick={() => uploadOne(item)}
+                      >
+                        Upload
+                      </calcite-button>
+                    </span>
                     <calcite-button
                       appearance="transparent"
                       icon-start="x"
